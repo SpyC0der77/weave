@@ -1,5 +1,13 @@
-import { useMemo, useRef, type CSSProperties } from "react"
-import { Scissors, ZoomIn, ZoomOut } from "lucide-react"
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type DragEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react"
+import { Scissors, Trash2, ZoomIn, ZoomOut } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -9,8 +17,10 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { getMediaDragId, MEDIA_DRAG_MIME } from "@/lib/media-library"
 import { cn } from "@/lib/utils"
 
+import { resolveLeftTrim, resolveRightTrim } from "./clip-placement"
 import type { TimelineClip, TimelineTrack } from "./types"
 import { formatTimecode } from "./utils"
 
@@ -24,11 +34,58 @@ type TimelineProps = {
   onSeek: (time: number) => void
   onSelectClip: (id: string | null) => void
   onZoom: (delta: number) => void
+  onDropMedia: (payload: {
+    mediaId: string
+    trackId: string
+    start: number
+  }) => void
+  onMoveClip: (payload: {
+    clipId: string
+    trackId: string
+    start: number
+  }) => void
+  onTrimClip: (payload: {
+    clipId: string
+    start: number
+    duration: number
+    mediaIn: number
+  }) => void
+  onDeleteClip: (clipId: string) => void
+  constrainPlacement: (payload: {
+    clipId?: string
+    trackId: string
+    start: number
+    duration: number
+    mediaType: TimelineClip["type"]
+  }) => { trackId: string; start: number }
 }
 
 const TRACK_HEIGHT = 40
 const RULER_HEIGHT = 28
 const LABEL_WIDTH = 56
+
+type MoveDrag = {
+  kind: "move"
+  clipId: string
+  originTrackId: string
+  pointerOffsetX: number
+}
+
+type TrimDrag = {
+  kind: "trim-left" | "trim-right"
+  clipId: string
+  origin: TimelineClip
+}
+
+type DragState = MoveDrag | TrimDrag
+
+type ClipPreview = {
+  clipId: string
+  start: number
+  trackId: string
+  duration: number
+  mediaIn: number
+}
 
 export function Timeline({
   tracks,
@@ -40,8 +97,19 @@ export function Timeline({
   onSeek,
   onSelectClip,
   onZoom,
+  onDropMedia,
+  onMoveClip,
+  onTrimClip,
+  onDeleteClip,
+  constrainPlacement,
 }: TimelineProps) {
   const trackAreaRef = useRef<HTMLDivElement>(null)
+  const [dropTargetTrackId, setDropTargetTrackId] = useState<string | null>(
+    null
+  )
+  const [drag, setDrag] = useState<DragState | null>(null)
+  const [preview, setPreview] = useState<ClipPreview | null>(null)
+
   const timelineWidth = Math.max(duration * pixelsPerSecond, 400)
 
   const ticks = useMemo(() => {
@@ -53,14 +121,236 @@ export function Timeline({
     return result
   }, [duration, pixelsPerSecond])
 
+  const displayClips = useMemo(() => {
+    if (!preview) return clips
+    return clips.map((clip) =>
+      clip.id === preview.clipId
+        ? {
+            ...clip,
+            start: preview.start,
+            trackId: preview.trackId,
+            duration: preview.duration,
+            mediaIn: preview.mediaIn,
+          }
+        : clip
+    )
+  }, [clips, preview])
+
+  function timeFromClientX(clientX: number): number {
+    const el = trackAreaRef.current
+    if (!el) return 0
+    const rect = el.getBoundingClientRect()
+    const x = clientX - rect.left + el.scrollLeft - LABEL_WIDTH
+    return Math.max(0, x / pixelsPerSecond)
+  }
+
+  function trackIdFromClientY(clientY: number): string | null {
+    const el = trackAreaRef.current
+    if (!el) return null
+    const rect = el.getBoundingClientRect()
+    const y = clientY - rect.top + el.scrollTop - RULER_HEIGHT
+    if (y < 0) return tracks[0]?.id ?? null
+    const index = Math.min(
+      tracks.length - 1,
+      Math.max(0, Math.floor(y / TRACK_HEIGHT))
+    )
+    return tracks[index]?.id ?? null
+  }
+
   function handleSeekFromPointer(clientX: number) {
+    onSeek(Math.min(timeFromClientX(clientX), duration))
+  }
+
+  function isMediaDrag(event: DragEvent): boolean {
+    return Array.from(event.dataTransfer.types).some(
+      (type) => type === MEDIA_DRAG_MIME || type === "text/plain"
+    )
+  }
+
+  function handleTrackDragOver(event: DragEvent, trackId: string) {
+    if (!isMediaDrag(event)) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = "copy"
+    setDropTargetTrackId(trackId)
+  }
+
+  function handleTrackDrop(event: DragEvent, trackId: string) {
+    event.preventDefault()
+    setDropTargetTrackId(null)
+    const mediaId = getMediaDragId(event)
+    if (!mediaId) return
+    onDropMedia({
+      mediaId,
+      trackId,
+      start: timeFromClientX(event.clientX),
+    })
+  }
+
+  function beginMoveDrag(
+    event: ReactPointerEvent<HTMLElement>,
+    clip: TimelineClip
+  ) {
+    event.stopPropagation()
+    event.preventDefault()
+    onSelectClip(clip.id)
+
     const el = trackAreaRef.current
     if (!el) return
     const rect = el.getBoundingClientRect()
-    const x = clientX - rect.left + el.scrollLeft - LABEL_WIDTH
-    const time = Math.min(Math.max(x / pixelsPerSecond, 0), duration)
-    onSeek(time)
+    const clipLeft =
+      LABEL_WIDTH + clip.start * pixelsPerSecond - el.scrollLeft + rect.left
+
+    setDrag({
+      kind: "move",
+      clipId: clip.id,
+      originTrackId: clip.trackId,
+      pointerOffsetX: event.clientX - clipLeft,
+    })
+    setPreview({
+      clipId: clip.id,
+      start: clip.start,
+      trackId: clip.trackId,
+      duration: clip.duration,
+      mediaIn: clip.mediaIn,
+    })
+    event.currentTarget.setPointerCapture(event.pointerId)
   }
+
+  function beginTrimDrag(
+    event: ReactPointerEvent<HTMLElement>,
+    clip: TimelineClip,
+    edge: "trim-left" | "trim-right"
+  ) {
+    event.stopPropagation()
+    event.preventDefault()
+    onSelectClip(clip.id)
+    setDrag({
+      kind: edge,
+      clipId: clip.id,
+      origin: { ...clip },
+    })
+    setPreview({
+      clipId: clip.id,
+      start: clip.start,
+      trackId: clip.trackId,
+      duration: clip.duration,
+      mediaIn: clip.mediaIn,
+    })
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  function updateDrag(event: ReactPointerEvent<HTMLElement>) {
+    if (!drag) return
+
+    if (drag.kind === "move") {
+      const clip = clips.find((c) => c.id === drag.clipId)
+      if (!clip) return
+      const el = trackAreaRef.current
+      if (!el) return
+      const rect = el.getBoundingClientRect()
+      const x =
+        event.clientX -
+        rect.left +
+        el.scrollLeft -
+        LABEL_WIDTH -
+        drag.pointerOffsetX
+      const rawStart = Math.max(0, x / pixelsPerSecond)
+      const rawTrackId =
+        trackIdFromClientY(event.clientY) ?? drag.originTrackId
+      const placement = constrainPlacement({
+        clipId: drag.clipId,
+        trackId: rawTrackId,
+        start: rawStart,
+        duration: clip.duration,
+        mediaType: clip.type,
+      })
+      setPreview({
+        clipId: drag.clipId,
+        start: placement.start,
+        trackId: placement.trackId,
+        duration: clip.duration,
+        mediaIn: clip.mediaIn,
+      })
+      return
+    }
+
+    const origin = drag.origin
+    if (drag.kind === "trim-left") {
+      const trimmed = resolveLeftTrim(
+        clips,
+        origin,
+        timeFromClientX(event.clientX)
+      )
+      setPreview({
+        clipId: origin.id,
+        start: trimmed.start,
+        trackId: origin.trackId,
+        duration: trimmed.duration,
+        mediaIn: trimmed.mediaIn,
+      })
+      return
+    }
+
+    const trimmed = resolveRightTrim(
+      clips,
+      origin,
+      timeFromClientX(event.clientX)
+    )
+    setPreview({
+      clipId: origin.id,
+      start: origin.start,
+      trackId: origin.trackId,
+      duration: trimmed.duration,
+      mediaIn: origin.mediaIn,
+    })
+  }
+
+  function endDrag(event: ReactPointerEvent<HTMLElement>) {
+    if (!drag) return
+    event.currentTarget.releasePointerCapture(event.pointerId)
+    const final = preview
+    const kind = drag.kind
+    setDrag(null)
+    setPreview(null)
+    if (!final) return
+
+    if (kind === "move") {
+      onMoveClip({
+        clipId: final.clipId,
+        trackId: final.trackId,
+        start: final.start,
+      })
+      return
+    }
+
+    onTrimClip({
+      clipId: final.clipId,
+      start: final.start,
+      duration: final.duration,
+      mediaIn: final.mediaIn,
+    })
+  }
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (!selectedClipId) return
+      if (event.key === "Delete" || event.key === "Backspace") {
+        const target = event.target as HTMLElement | null
+        if (
+          target &&
+          (target.tagName === "INPUT" ||
+            target.tagName === "TEXTAREA" ||
+            target.isContentEditable)
+        ) {
+          return
+        }
+        event.preventDefault()
+        onDeleteClip(selectedClipId)
+      }
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [onDeleteClip, selectedClipId])
 
   return (
     <div className="flex h-full min-h-0 flex-col border-t border-border bg-background">
@@ -68,6 +358,24 @@ export function Timeline({
         <span className="mr-auto text-xs font-medium text-muted-foreground">
           Timeline
         </span>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Delete selected clip"
+                disabled={!selectedClipId}
+                onClick={() => {
+                  if (selectedClipId) onDeleteClip(selectedClipId)
+                }}
+              />
+            }
+          >
+            <Trash2 />
+          </TooltipTrigger>
+          <TooltipContent>Delete (Del)</TooltipContent>
+        </Tooltip>
         <Tooltip>
           <TooltipTrigger
             render={
@@ -121,8 +429,8 @@ export function Timeline({
             handleSeekFromPointer(e.clientX)
             onSelectClip(null)
           }}
+          onDragLeave={() => setDropTargetTrackId(null)}
         >
-          {/* Ruler */}
           <div
             className="sticky top-0 z-20 flex border-b border-border bg-muted/40"
             style={{ height: RULER_HEIGHT }}
@@ -147,14 +455,18 @@ export function Timeline({
             </div>
           </div>
 
-          {/* Tracks */}
           {tracks.map((track) => {
-            const trackClips = clips.filter((c) => c.trackId === track.id)
+            const trackClips = displayClips.filter(
+              (c) => c.trackId === track.id
+            )
+            const isDropTarget = dropTargetTrackId === track.id
             return (
               <div
                 key={track.id}
                 className="flex border-b border-border/60"
                 style={{ height: TRACK_HEIGHT }}
+                onDragOver={(e) => handleTrackDragOver(e, track.id)}
+                onDrop={(e) => handleTrackDrop(e, track.id)}
               >
                 <div
                   className="sticky left-0 z-10 flex shrink-0 items-center justify-center border-r border-border bg-muted/30"
@@ -165,7 +477,11 @@ export function Timeline({
                   </span>
                 </div>
                 <div
-                  className="relative bg-[repeating-linear-gradient(90deg,transparent,transparent_calc(var(--pps)*1px-1px),var(--border)_calc(var(--pps)*1px-1px),var(--border)_calc(var(--pps)*1px))]"
+                  className={cn(
+                    "relative bg-[repeating-linear-gradient(90deg,transparent,transparent_calc(var(--pps)*1px-1px),var(--border)_calc(var(--pps)*1px-1px),var(--border)_calc(var(--pps)*1px))]",
+                    isDropTarget &&
+                      "bg-primary/5 ring-1 ring-inset ring-primary/30"
+                  )}
                   style={
                     {
                       width: timelineWidth,
@@ -173,53 +489,89 @@ export function Timeline({
                     } as CSSProperties
                   }
                 >
-                  {trackClips.map((clip) => (
-                    <button
-                      key={clip.id}
-                      type="button"
-                      data-clip
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        onSelectClip(clip.id)
-                        onSeek(clip.start)
-                      }}
-                      className={cn(
-                        "absolute top-1 bottom-1 overflow-hidden rounded-md border px-1.5 text-left transition-shadow outline-none",
-                        selectedClipId === clip.id
-                          ? "z-10 border-foreground/40 ring-2 ring-ring/40"
-                          : "border-black/20 hover:brightness-110"
-                      )}
-                      style={{
-                        left: clip.start * pixelsPerSecond,
-                        width: Math.max(clip.duration * pixelsPerSecond, 24),
-                        backgroundColor: clip.color,
-                      }}
-                      title={clip.name}
-                    >
-                      <span className="block truncate text-[0.625rem] font-medium text-white drop-shadow-sm">
-                        {clip.name}
-                      </span>
-                      {clip.type === "audio" && (
-                        <div className="mt-0.5 flex h-2 items-end gap-px opacity-60">
-                          {Array.from({ length: 12 }).map((_, i) => (
-                            <div
-                              key={i}
-                              className="w-0.5 rounded-full bg-white"
-                              style={{
-                                height: `${30 + ((i * 37) % 70)}%`,
-                              }}
-                            />
-                          ))}
+                  {trackClips.map((clip) => {
+                    const isActive =
+                      drag?.clipId === clip.id || selectedClipId === clip.id
+                    return (
+                      <div
+                        key={clip.id}
+                        data-clip
+                        className={cn(
+                          "absolute top-1 bottom-1 touch-none rounded-md border text-left transition-shadow outline-none",
+                          drag?.clipId === clip.id
+                            ? "z-20"
+                            : selectedClipId === clip.id
+                              ? "z-10"
+                              : "",
+                          selectedClipId === clip.id
+                            ? "border-foreground/40 ring-2 ring-ring/40"
+                            : "border-black/20 hover:brightness-110"
+                        )}
+                        style={{
+                          left: clip.start * pixelsPerSecond,
+                          width: Math.max(clip.duration * pixelsPerSecond, 24),
+                          backgroundColor: clip.color,
+                        }}
+                        title={`${clip.name} (${formatTimecode(clip.duration).slice(0, 5)})`}
+                      >
+                        <div
+                          className={cn(
+                            "flex h-full items-center overflow-hidden px-2",
+                            drag?.kind === "move" && drag.clipId === clip.id
+                              ? "cursor-grabbing"
+                              : "cursor-grab"
+                          )}
+                          onPointerDown={(e) => beginMoveDrag(e, clip)}
+                          onPointerMove={updateDrag}
+                          onPointerUp={endDrag}
+                          onPointerCancel={endDrag}
+                        >
+                          <span className="block truncate text-[0.625rem] font-medium text-white drop-shadow-sm">
+                            {clip.name}
+                          </span>
                         </div>
-                      )}
-                    </button>
-                  ))}
+
+                        {/* Trim handles */}
+                        <div
+                          role="separator"
+                          aria-label="Trim start"
+                          className={cn(
+                            "absolute inset-y-0 left-0 z-10 w-1.5 cursor-ew-resize rounded-l-md",
+                            isActive
+                              ? "bg-white/50"
+                              : "bg-transparent hover:bg-white/40"
+                          )}
+                          onPointerDown={(e) =>
+                            beginTrimDrag(e, clip, "trim-left")
+                          }
+                          onPointerMove={updateDrag}
+                          onPointerUp={endDrag}
+                          onPointerCancel={endDrag}
+                        />
+                        <div
+                          role="separator"
+                          aria-label="Trim end"
+                          className={cn(
+                            "absolute inset-y-0 right-0 z-10 w-1.5 cursor-ew-resize rounded-r-md",
+                            isActive
+                              ? "bg-white/50"
+                              : "bg-transparent hover:bg-white/40"
+                          )}
+                          onPointerDown={(e) =>
+                            beginTrimDrag(e, clip, "trim-right")
+                          }
+                          onPointerMove={updateDrag}
+                          onPointerUp={endDrag}
+                          onPointerCancel={endDrag}
+                        />
+                      </div>
+                    )
+                  })}
                 </div>
               </div>
             )
           })}
 
-          {/* Playhead */}
           <div
             className="pointer-events-none absolute top-0 z-30 w-px bg-red-500"
             style={{

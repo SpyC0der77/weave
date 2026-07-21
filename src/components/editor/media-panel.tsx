@@ -1,3 +1,4 @@
+import { useMemo, useState } from "react"
 import { Film, Image, Music2, Search, Upload } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
@@ -5,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { setMediaDragData } from "@/lib/media-library"
 import { cn } from "@/lib/utils"
 
 import type { MediaItem, MediaType } from "./types"
@@ -12,6 +14,7 @@ import { formatDuration } from "./utils"
 
 type MediaPanelProps = {
   items: MediaItem[]
+  loading?: boolean
   selectedId: string | null
   onSelect: (id: string) => void
 }
@@ -30,20 +33,28 @@ function MediaIcon({ type }: { type: MediaType }) {
 }
 
 function MediaThumb({ item }: { item: MediaItem }) {
-  const gradients: Record<MediaType, string> = {
-    video: "from-sky-900/80 to-slate-900",
-    audio: "from-violet-900/70 to-slate-900",
-    image: "from-emerald-900/70 to-slate-900",
-  }
-
   return (
-    <div
-      className={cn(
-        "relative flex aspect-video items-center justify-center overflow-hidden rounded-md bg-linear-to-br",
-        gradients[item.type]
+    <div className="relative aspect-video overflow-hidden rounded-md bg-muted">
+      {item.type === "video" && item.src ? (
+        <video
+          src={item.src}
+          muted
+          playsInline
+          preload="metadata"
+          className="size-full object-cover"
+        />
+      ) : item.type === "image" && item.src ? (
+        <img
+          src={item.src}
+          alt=""
+          className="size-full object-cover"
+          draggable={false}
+        />
+      ) : (
+        <div className="flex size-full items-center justify-center text-muted-foreground">
+          <MediaIcon type={item.type} />
+        </div>
       )}
-    >
-      <MediaIcon type={item.type} />
       <Badge
         variant="secondary"
         className="absolute right-1 bottom-1 bg-black/60 text-white"
@@ -54,7 +65,20 @@ function MediaThumb({ item }: { item: MediaItem }) {
   )
 }
 
-export function MediaPanel({ items, selectedId, onSelect }: MediaPanelProps) {
+export function MediaPanel({
+  items,
+  loading = false,
+  selectedId,
+  onSelect,
+}: MediaPanelProps) {
+  const [query, setQuery] = useState("")
+
+  const searched = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return items
+    return items.filter((item) => item.name.toLowerCase().includes(q))
+  }, [items, query])
+
   return (
     <aside className="flex h-full min-h-0 flex-col bg-sidebar text-sidebar-foreground">
       <div className="flex items-center justify-between border-b border-sidebar-border px-3 py-2">
@@ -69,6 +93,8 @@ export function MediaPanel({ items, selectedId, onSelect }: MediaPanelProps) {
           <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             placeholder="Search media…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
             className="h-7 bg-background/50 pl-7"
           />
         </div>
@@ -88,8 +114,8 @@ export function MediaPanel({ items, selectedId, onSelect }: MediaPanelProps) {
         {TYPE_FILTERS.map((filter) => {
           const filtered =
             filter.value === "all"
-              ? items
-              : items.filter((item) => item.type === filter.value)
+              ? searched
+              : searched.filter((item) => item.type === filter.value)
 
           return (
             <TabsContent
@@ -98,30 +124,42 @@ export function MediaPanel({ items, selectedId, onSelect }: MediaPanelProps) {
               className="mt-0 min-h-0 overflow-hidden p-0"
             >
               <ScrollArea className="h-full">
-                <div className="grid grid-cols-2 gap-2 p-3">
-                  {filtered.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => onSelect(item.id)}
-                      className={cn(
-                        "group flex flex-col gap-1.5 rounded-lg border border-transparent p-1.5 text-left transition-colors outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring",
-                        selectedId === item.id &&
-                          "border-sidebar-border bg-sidebar-accent"
-                      )}
-                    >
-                      <MediaThumb item={item} />
-                      <div className="min-w-0 px-0.5">
-                        <p className="truncate text-[0.6875rem] font-medium leading-tight">
-                          {item.name}
-                        </p>
-                        <p className="text-[0.625rem] capitalize text-muted-foreground">
-                          {item.type}
-                        </p>
-                      </div>
-                    </button>
-                  ))}
-                </div>
+                {loading ? (
+                  <p className="p-3 text-xs text-muted-foreground">
+                    Loading media…
+                  </p>
+                ) : filtered.length === 0 ? (
+                  <p className="p-3 text-xs text-muted-foreground">
+                    No media files in <span className="font-mono">media/</span>
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2 p-3">
+                    {filtered.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        draggable
+                        onDragStart={(e) => setMediaDragData(e, item.id)}
+                        onClick={() => onSelect(item.id)}
+                        className={cn(
+                          "group flex cursor-grab flex-col gap-1.5 rounded-lg border border-transparent p-1.5 text-left transition-colors outline-none active:cursor-grabbing hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+                          selectedId === item.id &&
+                            "border-sidebar-border bg-sidebar-accent"
+                        )}
+                      >
+                        <MediaThumb item={item} />
+                        <div className="min-w-0 px-0.5">
+                          <p className="truncate text-[0.6875rem] font-medium leading-tight">
+                            {item.name}
+                          </p>
+                          <p className="text-[0.625rem] capitalize text-muted-foreground">
+                            {item.type}
+                          </p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </ScrollArea>
             </TabsContent>
           )

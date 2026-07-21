@@ -6,23 +6,36 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import {
+  createMediaSrcResolver,
+  loadMediaLibrary,
+} from "@/lib/media-library"
 
+import {
+  buildCompositionDocument,
+  downloadCompositionJson,
+} from "./build-composition"
+import { resolveNonOverlappingStart } from "./clip-placement"
 import { EditorSettingsDialog } from "./editor-settings-dialog"
 import { EditorToolbar } from "./editor-toolbar"
 import { MediaPanel } from "./media-panel"
 import {
-  INITIAL_CLIPS,
-  MEDIA_ITEMS,
-  PROJECT_DURATION,
   TRACKS,
+  clipColorFor,
+  clipDisplayName,
+  defaultTrackIdFor,
 } from "./mock-data"
 import { DEFAULT_RESOLUTION, type ViewportResolution } from "./resolutions"
 import { Timeline } from "./timeline"
+import type { MediaItem, TimelineClip } from "./types"
 import { VideoPreview } from "./video-preview"
 
 export function Editor() {
-  const [selectedMediaId, setSelectedMediaId] = useState<string | null>("m1")
-  const [selectedClipId, setSelectedClipId] = useState<string | null>("c1")
+  const [mediaItems, setMediaItems] = useState<MediaItem[]>([])
+  const [mediaLoading, setMediaLoading] = useState(true)
+  const [selectedMediaId, setSelectedMediaId] = useState<string | null>(null)
+  const [selectedClipId, setSelectedClipId] = useState<string | null>(null)
+  const [clips, setClips] = useState<TimelineClip[]>([])
   const [currentTime, setCurrentTime] = useState(0)
   const [isPlaying, setIsPlaying] = useState(false)
   const [pixelsPerSecond, setPixelsPerSecond] = useState(48)
@@ -30,26 +43,38 @@ export function Editor() {
   const [resolution, setResolution] =
     useState<ViewportResolution>(DEFAULT_RESOLUTION)
 
-  const clips = INITIAL_CLIPS
-  const duration = PROJECT_DURATION
+  useEffect(() => {
+    let cancelled = false
+    setMediaLoading(true)
+    void loadMediaLibrary().then((items) => {
+      if (cancelled) return
+      setMediaItems(items)
+      setSelectedMediaId(items[0]?.id ?? null)
+      setMediaLoading(false)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
-  const activeClip = useMemo(
+  /** Timeline is the producer — composition JSON is derived from it. */
+  const composition = useMemo(
     () =>
-      clips.find(
-        (clip) =>
-          clip.type === "video" &&
-          currentTime >= clip.start &&
-          currentTime < clip.start + clip.duration
-      ) ?? null,
-    [clips, currentTime]
+      buildCompositionDocument({
+        clips,
+        tracks: TRACKS,
+        width: resolution.width,
+        height: resolution.height,
+      }),
+    [clips, resolution.height, resolution.width]
   )
 
-  const activeMedia = useMemo(() => {
-    if (activeClip) {
-      return MEDIA_ITEMS.find((m) => m.id === activeClip.mediaId) ?? null
-    }
-    return MEDIA_ITEMS.find((m) => m.id === selectedMediaId) ?? null
-  }, [activeClip, selectedMediaId])
+  const resolveSrc = useMemo(
+    () => createMediaSrcResolver(mediaItems),
+    [mediaItems]
+  )
+
+  const duration = composition.duration
 
   const seek = useCallback(
     (time: number) => {
@@ -57,6 +82,10 @@ export function Editor() {
     },
     [duration]
   )
+
+  useEffect(() => {
+    setCurrentTime((t) => Math.min(t, duration))
+  }, [duration])
 
   useEffect(() => {
     if (!isPlaying) return
@@ -82,6 +111,157 @@ export function Editor() {
     return () => cancelAnimationFrame(frame)
   }, [isPlaying, duration])
 
+  const resolveTrackId = useCallback(
+    (mediaType: MediaItem["type"], trackId: string) => {
+      const track = TRACKS.find((t) => t.id === trackId)
+      const compatible =
+        track &&
+        ((mediaType === "audio" && track.type === "audio") ||
+          (mediaType !== "audio" && track.type === "video"))
+      return compatible ? trackId : defaultTrackIdFor(mediaType)
+    },
+    []
+  )
+
+  const constrainPlacement = useCallback(
+    ({
+      clipId,
+      trackId,
+      start,
+      duration: clipDuration,
+      mediaType,
+    }: {
+      clipId?: string
+      trackId: string
+      start: number
+      duration: number
+      mediaType: MediaItem["type"]
+    }) => {
+      const resolvedTrackId = resolveTrackId(mediaType, trackId)
+      return {
+        trackId: resolvedTrackId,
+        start: resolveNonOverlappingStart(
+          clips,
+          resolvedTrackId,
+          clipDuration,
+          start,
+          clipId
+        ),
+      }
+    },
+    [clips, resolveTrackId]
+  )
+
+  const handleDropMedia = useCallback(
+    ({
+      mediaId,
+      trackId,
+      start,
+    }: {
+      mediaId: string
+      trackId: string
+      start: number
+    }) => {
+      const media = mediaItems.find((item) => item.id === mediaId)
+      if (!media) return
+
+      const placement = constrainPlacement({
+        trackId,
+        start,
+        duration: media.duration,
+        mediaType: media.type,
+      })
+
+      const clipId = `clip-${crypto.randomUUID()}`
+      const clip: TimelineClip = {
+        id: clipId,
+        mediaId: media.id,
+        trackId: placement.trackId,
+        name: clipDisplayName(media.name),
+        type: media.type,
+        path: media.path,
+        start: placement.start,
+        duration: media.duration,
+        mediaIn: 0,
+        sourceDuration: media.duration,
+        color: clipColorFor(media.type, clips.length),
+      }
+
+      setClips((prev) => [...prev, clip])
+      setSelectedClipId(clipId)
+      setSelectedMediaId(media.id)
+      setIsPlaying(false)
+      setCurrentTime(clip.start)
+    },
+    [clips.length, constrainPlacement, mediaItems]
+  )
+
+  const handleMoveClip = useCallback(
+    ({
+      clipId,
+      trackId,
+      start,
+    }: {
+      clipId: string
+      trackId: string
+      start: number
+    }) => {
+      setClips((prev) => {
+        const moving = prev.find((clip) => clip.id === clipId)
+        if (!moving) return prev
+
+        const placement = {
+          trackId: resolveTrackId(moving.type, trackId),
+          start: resolveNonOverlappingStart(
+            prev,
+            resolveTrackId(moving.type, trackId),
+            moving.duration,
+            start,
+            clipId
+          ),
+        }
+
+        return prev.map((clip) => {
+          if (clip.id !== clipId) return clip
+          return {
+            ...clip,
+            start: placement.start,
+            trackId: placement.trackId,
+          }
+        })
+      })
+    },
+    [resolveTrackId]
+  )
+
+  const handleTrimClip = useCallback(
+    ({
+      clipId,
+      start,
+      duration: nextDuration,
+      mediaIn,
+    }: {
+      clipId: string
+      start: number
+      duration: number
+      mediaIn: number
+    }) => {
+      setClips((prev) =>
+        prev.map((clip) =>
+          clip.id === clipId
+            ? { ...clip, start, duration: nextDuration, mediaIn }
+            : clip
+        )
+      )
+    },
+    []
+  )
+
+  const handleDeleteClip = useCallback((clipId: string) => {
+    setClips((prev) => prev.filter((clip) => clip.id !== clipId))
+    setSelectedClipId((current) => (current === clipId ? null : current))
+  }, [])
+
   return (
     <TooltipProvider>
       <div className="flex h-svh flex-col overflow-hidden bg-background text-foreground">
@@ -89,12 +269,10 @@ export function Editor() {
           projectName="Untitled Project"
           resolution={resolution}
           onOpenSettings={() => setSettingsOpen(true)}
+          onExport={() => downloadCompositionJson(composition)}
         />
 
-        <ResizablePanelGroup
-          orientation="vertical"
-          className="min-h-0 flex-1"
-        >
+        <ResizablePanelGroup orientation="vertical" className="min-h-0 flex-1">
           <ResizablePanel defaultSize="62" minSize="35" className="min-h-0">
             <ResizablePanelGroup
               orientation="horizontal"
@@ -102,7 +280,8 @@ export function Editor() {
             >
               <ResizablePanel defaultSize="22" minSize="16" maxSize="36">
                 <MediaPanel
-                  items={MEDIA_ITEMS}
+                  items={mediaItems}
+                  loading={mediaLoading}
                   selectedId={selectedMediaId}
                   onSelect={setSelectedMediaId}
                 />
@@ -112,12 +291,10 @@ export function Editor() {
 
               <ResizablePanel defaultSize="78" minSize="40" className="min-h-0">
                 <VideoPreview
+                  composition={composition}
                   currentTime={currentTime}
-                  clipOffset={activeClip?.start ?? 0}
-                  duration={duration}
                   isPlaying={isPlaying}
-                  activeMedia={activeMedia}
-                  resolution={resolution}
+                  resolveSrc={resolveSrc}
                   onTogglePlay={() => setIsPlaying((p) => !p)}
                   onSeek={seek}
                   onSkip={(delta) => seek(currentTime + delta)}
@@ -143,6 +320,11 @@ export function Editor() {
                   Math.min(Math.max(pps + delta, 16), 120)
                 )
               }
+              onDropMedia={handleDropMedia}
+              onMoveClip={handleMoveClip}
+              onTrimClip={handleTrimClip}
+              onDeleteClip={handleDeleteClip}
+              constrainPlacement={constrainPlacement}
             />
           </ResizablePanel>
         </ResizablePanelGroup>

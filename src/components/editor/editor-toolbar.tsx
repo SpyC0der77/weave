@@ -19,12 +19,14 @@ type EditorToolbarProps = {
   projectName: string
   resolution: ViewportResolution
   onOpenSettings: () => void
+  onExport: () => void
 }
 
 export function EditorToolbar({
   projectName,
   resolution,
   onOpenSettings,
+  onExport,
 }: EditorToolbarProps) {
   return (
     <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-background px-3">
@@ -72,9 +74,9 @@ export function EditorToolbar({
           </TooltipTrigger>
           <TooltipContent>Settings</TooltipContent>
         </Tooltip>
-        <Button size="sm" className="gap-1.5">
+        <Button size="sm" className="gap-1.5" onClick={onExport}>
           <Download data-icon="inline-start" />
-          Export
+          Export JSON
         </Button>
       </div>
     </header>
