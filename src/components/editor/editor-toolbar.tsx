@@ -13,17 +13,30 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 
+import type { ViewportResolution } from "./resolutions"
+
 type EditorToolbarProps = {
   projectName: string
+  resolution: ViewportResolution
+  onOpenSettings: () => void
 }
 
-export function EditorToolbar({ projectName }: EditorToolbarProps) {
+export function EditorToolbar({
+  projectName,
+  resolution,
+  onOpenSettings,
+}: EditorToolbarProps) {
   return (
     <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-background px-3">
-      <div className="flex items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2">
         <span className="text-sm font-semibold tracking-tight">Weave</span>
         <Separator orientation="vertical" className="mx-1 h-4" />
-        <span className="text-xs text-muted-foreground">{projectName}</span>
+        <span className="truncate text-xs text-muted-foreground">
+          {projectName}
+        </span>
+        <span className="hidden font-mono text-[0.625rem] text-muted-foreground sm:inline">
+          {resolution.width}×{resolution.height}
+        </span>
       </div>
 
       <div className="ml-auto flex items-center gap-1">
@@ -47,7 +60,12 @@ export function EditorToolbar({ projectName }: EditorToolbarProps) {
         <Tooltip>
           <TooltipTrigger
             render={
-              <Button variant="ghost" size="icon-sm" aria-label="Settings" />
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Settings"
+                onClick={onOpenSettings}
+              />
             }
           >
             <Settings />

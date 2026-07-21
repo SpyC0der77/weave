@@ -7,6 +7,7 @@ import {
 } from "@/components/ui/resizable"
 import { TooltipProvider } from "@/components/ui/tooltip"
 
+import { EditorSettingsDialog } from "./editor-settings-dialog"
 import { EditorToolbar } from "./editor-toolbar"
 import { MediaPanel } from "./media-panel"
 import {
@@ -15,6 +16,7 @@ import {
   PROJECT_DURATION,
   TRACKS,
 } from "./mock-data"
+import { DEFAULT_RESOLUTION, type ViewportResolution } from "./resolutions"
 import { Timeline } from "./timeline"
 import { VideoPreview } from "./video-preview"
 
@@ -24,6 +26,9 @@ export function Editor() {
   const [currentTime, setCurrentTime] = useState(0)
   const [isPlaying, setIsPlaying] = useState(false)
   const [pixelsPerSecond, setPixelsPerSecond] = useState(48)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [resolution, setResolution] =
+    useState<ViewportResolution>(DEFAULT_RESOLUTION)
 
   const clips = INITIAL_CLIPS
   const duration = PROJECT_DURATION
@@ -79,15 +84,22 @@ export function Editor() {
 
   return (
     <TooltipProvider>
-      <div className="dark flex h-svh flex-col overflow-hidden bg-background text-foreground">
-        <EditorToolbar projectName="Untitled Project" />
+      <div className="flex h-svh flex-col overflow-hidden bg-background text-foreground">
+        <EditorToolbar
+          projectName="Untitled Project"
+          resolution={resolution}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
 
         <ResizablePanelGroup
           orientation="vertical"
           className="min-h-0 flex-1"
         >
-          <ResizablePanel defaultSize="62" minSize="35">
-            <ResizablePanelGroup orientation="horizontal" className="h-full">
+          <ResizablePanel defaultSize="62" minSize="35" className="min-h-0">
+            <ResizablePanelGroup
+              orientation="horizontal"
+              className="h-full min-h-0"
+            >
               <ResizablePanel defaultSize="22" minSize="16" maxSize="36">
                 <MediaPanel
                   items={MEDIA_ITEMS}
@@ -98,13 +110,14 @@ export function Editor() {
 
               <ResizableHandle withHandle />
 
-              <ResizablePanel defaultSize="78" minSize="40">
+              <ResizablePanel defaultSize="78" minSize="40" className="min-h-0">
                 <VideoPreview
                   currentTime={currentTime}
                   clipOffset={activeClip?.start ?? 0}
                   duration={duration}
                   isPlaying={isPlaying}
                   activeMedia={activeMedia}
+                  resolution={resolution}
                   onTogglePlay={() => setIsPlaying((p) => !p)}
                   onSeek={seek}
                   onSkip={(delta) => seek(currentTime + delta)}
@@ -115,7 +128,7 @@ export function Editor() {
 
           <ResizableHandle withHandle />
 
-          <ResizablePanel defaultSize="38" minSize="22">
+          <ResizablePanel defaultSize="38" minSize="22" className="min-h-0">
             <Timeline
               tracks={TRACKS}
               clips={clips}
@@ -133,6 +146,13 @@ export function Editor() {
             />
           </ResizablePanel>
         </ResizablePanelGroup>
+
+        <EditorSettingsDialog
+          open={settingsOpen}
+          onOpenChange={setSettingsOpen}
+          resolution={resolution}
+          onResolutionChange={setResolution}
+        />
       </div>
     </TooltipProvider>
   )
