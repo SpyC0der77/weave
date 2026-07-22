@@ -1,4 +1,7 @@
-import type { CompositionClipLayout } from "@/composition"
+import type {
+  CompositionClipLayout,
+  CompositionClipMask,
+} from "@/composition"
 
 import type { ClipTransitionOut } from "./transitions"
 
@@ -51,6 +54,8 @@ export type TimelineClip = {
   fadeOut?: number
   /** Optional crossfade into a later clip on the same track */
   transitionOut?: ClipTransitionOut
+  /** Optional shape mask (e.g. circle PiP) */
+  mask?: CompositionClipMask
 }
 
 export type TimelineTrack = {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 
-import type { CompositionClipLayout } from "@/composition"
+import type { CompositionClipLayout, CompositionClipMask } from "@/composition"
 import {
   ResizableHandle,
   ResizablePanel,
@@ -18,10 +18,11 @@ import {
   buildCompositionDocument,
   downloadCompositionJson,
 } from "./build-composition"
-import { fittedLayout, scaleLayout } from "./clip-layout"
+import { fittedLayout, scaleLayout, squareLayoutForCircleMask } from "./clip-layout"
 import { resolveNonOverlappingStart } from "./clip-placement"
 import { EditorSettingsDialog } from "./editor-settings-dialog"
 import { EditorToolbar } from "./editor-toolbar"
+import { EffectsPanel } from "./effects-panel"
 import { MediaPanel } from "./media-panel"
 import {
   TRACKS,
@@ -29,6 +30,7 @@ import {
   clipDisplayName,
   defaultTrackIdFor,
 } from "./mock-data"
+import { maskFromType, type MaskType } from "./masks"
 import { DEFAULT_RESOLUTION, type ViewportResolution } from "./resolutions"
 import { snapToFrame } from "./timeline-snap"
 import { Timeline } from "./timeline"
@@ -274,6 +276,8 @@ export function Editor() {
   const selectedClipAspectRatio = useMemo(() => {
     const clip = clips.find((c) => c.id === selectedClipId)
     if (!clip || clip.type === "audio") return null
+    // Circle masks fill a square layout box — lock resize to 1:1.
+    if (clip.mask?.type === "circle") return 1
     if (clip.sourceWidth && clip.sourceHeight) {
       return clip.sourceWidth / clip.sourceHeight
     }
@@ -397,6 +401,60 @@ export function Editor() {
     [clips, pixelsPerSecond]
   )
 
+  const handleApplyMask = useCallback(
+    (clipId: string, mask: CompositionClipMask | undefined) => {
+      if (!clipId) return
+      const clip = clips.find((c) => c.id === clipId)
+      if (!clip || clip.type === "audio") return
+      setClips((prev) =>
+        prev.map((c) => {
+          if (c.id !== clipId) return c
+          if (mask) {
+            const baseLayout =
+              c.layout ??
+              fittedLayout(
+                resolution.width,
+                resolution.height,
+                c.sourceWidth && c.sourceHeight
+                  ? c.sourceWidth / c.sourceHeight
+                  : resolution.width / resolution.height
+              )
+            return {
+              ...c,
+              mask,
+              layout: {
+                ...squareLayoutForCircleMask(
+                  baseLayout,
+                  resolution.width,
+                  resolution.height
+                ),
+                fit: "cover",
+              },
+            }
+          }
+          const next = { ...c }
+          delete next.mask
+          return next
+        })
+      )
+      setSelectedClipId(clipId)
+    },
+    [clips, resolution.height, resolution.width]
+  )
+
+  const handleMaskRadioChange = useCallback(
+    (maskType: MaskType) => {
+      if (!selectedClipId) return
+      handleApplyMask(selectedClipId, maskFromType(maskType))
+    },
+    [handleApplyMask, selectedClipId]
+  )
+
+  const selectedClip = useMemo(
+    () => clips.find((c) => c.id === selectedClipId) ?? null,
+    [clips, selectedClipId]
+  )
+
   const handleUpdateTransitionDuration = useCallback(
     ({
       fromClipId,
@@ -506,7 +564,7 @@ export function Editor() {
 
               <ResizableHandle withHandle />
 
-              <ResizablePanel defaultSize="78" minSize="40" className="min-h-0">
+              <ResizablePanel defaultSize="56" minSize="30" className="min-h-0">
                 <VideoPreview
                   composition={composition}
                   currentTime={currentTime}
@@ -517,7 +575,24 @@ export function Editor() {
                   onTogglePlay={() => setIsPlaying((p) => !p)}
                   onSeek={seek}
                   onSkip={(delta) => seek(currentTime + delta)}
+                  onSelectClip={setSelectedClipId}
                   onClipLayoutChange={handleClipLayoutChange}
+                  onDropMedia={(mediaId) =>
+                    handleDropMedia({
+                      mediaId,
+                      trackId: "v1",
+                      start: currentTime,
+                    })
+                  }
+                />
+              </ResizablePanel>
+
+              <ResizableHandle withHandle />
+
+              <ResizablePanel defaultSize="22" minSize="16" maxSize="36">
+                <EffectsPanel
+                  clip={selectedClip}
+                  onMaskChange={handleMaskRadioChange}
                 />
               </ResizablePanel>
             </ResizablePanelGroup>

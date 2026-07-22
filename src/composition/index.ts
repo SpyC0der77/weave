@@ -2,6 +2,7 @@ export type {
   CompositionClip,
   CompositionClipFit,
   CompositionClipLayout,
+  CompositionClipMask,
   CompositionDocument,
   CompositionLayer,
   CompositionMediaType,

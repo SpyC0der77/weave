@@ -67,6 +67,7 @@ function toCompositionClip(clip: TimelineClip) {
     ...(clip.fadeIn && clip.fadeIn > 0 ? { fadeIn: clip.fadeIn } : {}),
     ...(clip.fadeOut && clip.fadeOut > 0 ? { fadeOut: clip.fadeOut } : {}),
     ...(clip.transitionOut ? { transitionOut: clip.transitionOut } : {}),
+    ...(clip.mask ? { mask: clip.mask } : {}),
   }
 }
 

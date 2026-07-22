@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useState, type DragEvent } from "react"
 import {
   Maximize2,
   Pause,
@@ -21,6 +21,8 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { getMediaDragId, MEDIA_DRAG_MIME } from "@/lib/media-library"
+import { cn } from "@/lib/utils"
 
 import { ClipLayoutOverlay } from "./clip-layout-overlay"
 import { formatTimecode } from "./utils"
@@ -36,7 +38,10 @@ type VideoPreviewProps = {
   onTogglePlay: () => void
   onSeek: (time: number) => void
   onSkip: (delta: number) => void
+  onSelectClip: (clipId: string | null) => void
   onClipLayoutChange: (clipId: string, layout: CompositionClipLayout) => void
+  /** Drop media from the library onto the viewport at the playhead. */
+  onDropMedia: (mediaId: string) => void
 }
 
 function isSelectedClipActive(
@@ -70,26 +75,62 @@ export function VideoPreview({
   onTogglePlay,
   onSeek,
   onSkip,
+  onSelectClip,
   onClipLayoutChange,
+  onDropMedia,
 }: VideoPreviewProps) {
   const { width, height, duration } = composition
   const [volume, setVolume] = useState(0.7)
+  const [mediaDropActive, setMediaDropActive] = useState(false)
   const showLayoutOverlay =
     isSelectedClipActive(composition, selectedClipId, currentTime) &&
     selectedClipAspectRatio != null &&
     selectedClipAspectRatio > 0
+
+  function isMediaDrag(event: DragEvent): boolean {
+    return Array.from(event.dataTransfer.types).includes(MEDIA_DRAG_MIME)
+  }
+
+  function handleDragOver(event: DragEvent) {
+    if (!isMediaDrag(event)) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = "copy"
+    setMediaDropActive(true)
+  }
+
+  function handleDragLeave(event: DragEvent) {
+    if (!isMediaDrag(event)) return
+    const next = event.relatedTarget as Node | null
+    if (next && event.currentTarget.contains(next)) return
+    setMediaDropActive(false)
+  }
+
+  function handleDrop(event: DragEvent) {
+    if (!isMediaDrag(event)) return
+    event.preventDefault()
+    setMediaDropActive(false)
+    const mediaId = getMediaDragId(event)
+    if (!mediaId) return
+    onDropMedia(mediaId)
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
       <div className="min-h-0 flex-1 overflow-hidden p-3 sm:p-4">
         <div className="grid size-full place-items-center [container-type:size]">
           <div
-            className="relative border border-border shadow-sm"
+            className={cn(
+              "relative border border-border shadow-sm",
+              mediaDropActive && "ring-2 ring-primary/50"
+            )}
             style={{
               aspectRatio: `${width} / ${height}`,
               width: `min(100cqw, calc(100cqh * ${width} / ${height}))`,
               height: `min(100cqh, calc(100cqw * ${height} / ${width}))`,
             }}
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={handleDrop}
           >
             <div className="absolute inset-0 z-0 overflow-hidden">
               <CompositionPreview
@@ -98,6 +139,7 @@ export function VideoPreview({
                 isPlaying={isPlaying}
                 volume={volume}
                 resolveSrc={resolveSrc}
+                onSelectClip={onSelectClip}
                 className="size-full"
               />
             </div>
@@ -108,6 +150,13 @@ export function VideoPreview({
                 aspectRatio={selectedClipAspectRatio}
                 onLayoutChange={onClipLayoutChange}
               />
+            ) : null}
+            {mediaDropActive ? (
+              <div className="pointer-events-none absolute inset-0 z-[10001] flex items-center justify-center bg-primary/10">
+                <span className="rounded-md bg-background/90 px-3 py-1.5 text-xs font-medium text-foreground shadow-sm ring-1 ring-border">
+                  Drop to add at playhead
+                </span>
+              </div>
             ) : null}
           </div>
         </div>

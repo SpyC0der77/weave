@@ -186,3 +186,29 @@ export function resizeLayoutWithAspect(
 
   return { ...start, x, y, width, height }
 }
+
+/**
+ * Shrink a layout box to a centered square using min(width, height).
+ * Circle masks fill this square (diameter = side), matching ffmpeg.
+ */
+export function squareLayoutForCircleMask(
+  layout: ClipLayout,
+  compositionWidth: number,
+  compositionHeight: number
+): ClipLayout {
+  const side = Math.min(layout.width, layout.height)
+  const cx = layout.x + layout.width / 2
+  const cy = layout.y + layout.height / 2
+  return clampLayout(
+    {
+      ...layout,
+      x: cx - side / 2,
+      y: cy - side / 2,
+      width: side,
+      height: side,
+    },
+    compositionWidth,
+    compositionHeight,
+    1
+  )
+}

@@ -125,6 +125,7 @@ export function ClipLayoutOverlay({
 
   if (!clip || !layout) return null
 
+  const isCircleMask = clip.mask?.type === "circle"
   const left = (layout.x / composition.width) * 100
   const top = (layout.y / composition.height) * 100
   const width = (layout.width / composition.width) * 100
@@ -147,7 +148,11 @@ export function ClipLayoutOverlay({
       className="pointer-events-none absolute inset-0 z-[10000] overflow-visible"
     >
       <div
-        className="pointer-events-auto absolute cursor-move border border-sky-400/90 shadow-[0_0_0_1px_rgba(0,0,0,0.35)]"
+        className={
+          isCircleMask
+            ? "pointer-events-auto absolute cursor-move rounded-full border border-sky-400/90 shadow-[0_0_0_1px_rgba(0,0,0,0.35)]"
+            : "pointer-events-auto absolute cursor-move border border-sky-400/90 shadow-[0_0_0_1px_rgba(0,0,0,0.35)]"
+        }
         style={{
           left: `${left}%`,
           top: `${top}%`,

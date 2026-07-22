@@ -29,6 +29,11 @@ export type CompositionTransitionOut = {
   toClipId: string
 }
 
+/** Optional alpha mask applied inside the clip layout box. */
+export type CompositionClipMask = {
+  type: "circle"
+}
+
 export type CompositionClip = {
   id: string
   type: CompositionMediaType
@@ -52,6 +57,8 @@ export type CompositionClip = {
   fadeOut?: number
   /** Crossfade into another clip (same layer); clips should overlap by duration */
   transitionOut?: CompositionTransitionOut
+  /** Optional shape mask (e.g. circle PiP) */
+  mask?: CompositionClipMask
 }
 
 export type CompositionLayer = {
@@ -164,25 +171,42 @@ export type ResolvedClipLayout = {
 
 /** Resolve a clip's layout, defaulting to the full composition frame. */
 export function resolveClipLayout(
-  clip: Pick<CompositionClip, "layout">,
+  clip: Pick<CompositionClip, "layout" | "mask">,
   compositionWidth: number,
   compositionHeight: number
 ): ResolvedClipLayout {
   const layout = clip.layout
-  if (!layout) {
+  const base: ResolvedClipLayout = !layout
+    ? {
+        x: 0,
+        y: 0,
+        width: compositionWidth,
+        height: compositionHeight,
+        fit: "contain",
+      }
+    : {
+        x: layout.x,
+        y: layout.y,
+        width: Math.max(1, layout.width),
+        height: Math.max(1, layout.height),
+        fit: layout.fit ?? "contain",
+      }
+
+  // Circle masks fill a square: shrink to min side, keep center.
+  // Use cover so media fills the circle (no letterbox crescents).
+  if (clip.mask?.type === "circle") {
+    const side = Math.min(base.width, base.height)
+    const cx = base.x + base.width / 2
+    const cy = base.y + base.height / 2
     return {
-      x: 0,
-      y: 0,
-      width: compositionWidth,
-      height: compositionHeight,
-      fit: "contain",
+      ...base,
+      x: cx - side / 2,
+      y: cy - side / 2,
+      width: side,
+      height: side,
+      fit: "cover",
     }
   }
-  return {
-    x: layout.x,
-    y: layout.y,
-    width: Math.max(1, layout.width),
-    height: Math.max(1, layout.height),
-    fit: layout.fit ?? "contain",
-  }
+
+  return base
 }

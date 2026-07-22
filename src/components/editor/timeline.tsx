@@ -717,7 +717,7 @@ export function Timeline({
                           width: Math.max(clip.duration * pixelsPerSecond, 24),
                           backgroundColor: clip.color,
                         }}
-                        title={`${clip.name} (${formatTimecode(clip.duration).slice(0, 5)})`}
+                        title={`${clip.name}${clip.mask?.type === "circle" ? " · circle mask" : ""} (${formatTimecode(clip.duration).slice(0, 5)})`}
                       >
                         {fadeInHint > 0 ? (
                           <div

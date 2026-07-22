@@ -25,6 +25,8 @@ export type CompositionPreviewProps = {
    * browser can load. Defaults to using the path as-is.
    */
   resolveSrc?: (path: string) => string
+  /** Click a visible clip to select; click empty stage to clear. */
+  onSelectClip?: (clipId: string | null) => void
   className?: string
   /** Extra class for the stage (aspect-ratio box). */
   stageClassName?: string
@@ -71,6 +73,9 @@ function layoutStyle(
     zIndex,
     objectFit: objectFitFor(layout.fit),
     opacity,
+    ...(clip.mask?.type === "circle"
+      ? { clipPath: "circle(closest-side at 50% 50%)" }
+      : {}),
   }
 }
 
@@ -83,6 +88,8 @@ function PreviewVideo({
   compositionWidth,
   compositionHeight,
   opacity,
+  interactive,
+  onSelect,
 }: {
   clip: CompositionClip
   src: string
@@ -92,6 +99,8 @@ function PreviewVideo({
   compositionWidth: number
   compositionHeight: number
   opacity: number
+  interactive?: boolean
+  onSelect?: () => void
 }) {
   const ref = useRef<HTMLVideoElement>(null)
   const localTime = mediaLocalTime(clip, currentTime)
@@ -120,7 +129,9 @@ function PreviewVideo({
       data-clip-id={clip.id}
       data-layer-z={zIndex}
       src={src}
-      className="pointer-events-none"
+      className={cn(
+        interactive ? "cursor-pointer" : "pointer-events-none"
+      )}
       style={layoutStyle(
         clip,
         compositionWidth,
@@ -131,6 +142,14 @@ function PreviewVideo({
       muted
       playsInline
       preload="auto"
+      onPointerDown={
+        interactive
+          ? (event) => {
+              event.stopPropagation()
+              onSelect?.()
+            }
+          : undefined
+      }
     />
   )
 }
@@ -142,6 +161,8 @@ function PreviewImage({
   compositionWidth,
   compositionHeight,
   opacity,
+  interactive,
+  onSelect,
 }: {
   clip: CompositionClip
   src: string
@@ -149,6 +170,8 @@ function PreviewImage({
   compositionWidth: number
   compositionHeight: number
   opacity: number
+  interactive?: boolean
+  onSelect?: () => void
 }) {
   return (
     <img
@@ -156,7 +179,9 @@ function PreviewImage({
       data-layer-z={zIndex}
       src={src}
       alt={clip.label}
-      className="pointer-events-none"
+      className={cn(
+        interactive ? "cursor-pointer" : "pointer-events-none"
+      )}
       style={layoutStyle(
         clip,
         compositionWidth,
@@ -165,6 +190,14 @@ function PreviewImage({
         opacity
       )}
       draggable={false}
+      onPointerDown={
+        interactive
+          ? (event) => {
+              event.stopPropagation()
+              onSelect?.()
+            }
+          : undefined
+      }
     />
   )
 }
@@ -257,6 +290,7 @@ export function CompositionPreview({
   isPlaying = false,
   volume = 1,
   resolveSrc = (path) => path,
+  onSelectClip,
   className,
   stageClassName,
 }: CompositionPreviewProps) {
@@ -268,6 +302,7 @@ export function CompositionPreview({
     () => collectStackedClips(composition, "audio"),
     [composition]
   )
+  const selectable = typeof onSelectClip === "function"
 
   return (
     <div
@@ -278,6 +313,13 @@ export function CompositionPreview({
       )}
       data-composition-width={composition.width}
       data-composition-height={composition.height}
+      onPointerDown={
+        selectable
+          ? () => {
+              onSelectClip(null)
+            }
+          : undefined
+      }
     >
       {allVisual.map((clip) => {
         const src = resolveSrc(clip.path)
@@ -286,6 +328,7 @@ export function CompositionPreview({
           ? compositionClipOpacity(clip, currentTime, allVisual)
           : 0
         const stackZ = previewStackZIndex(clip, allVisual)
+        const interactive = selectable && activeNow && opacity > 0.02
         if (clip.type === "image") {
           return (
             <PreviewImage
@@ -296,6 +339,8 @@ export function CompositionPreview({
               compositionWidth={composition.width}
               compositionHeight={composition.height}
               opacity={opacity}
+              interactive={interactive}
+              onSelect={() => onSelectClip?.(clip.id)}
             />
           )
         }
@@ -310,6 +355,8 @@ export function CompositionPreview({
             compositionWidth={composition.width}
             compositionHeight={composition.height}
             opacity={opacity}
+            interactive={interactive}
+            onSelect={() => onSelectClip?.(clip.id)}
           />
         )
       })}

@@ -149,28 +149,43 @@ function toEven(n, min = 0) {
 
 function resolveClipLayout(clip, compositionWidth, compositionHeight) {
   const fitDefault = "contain"
+  let x
+  let y
+  let width
+  let height
+  let fit = fitDefault
+
   if (!clip.layout) {
-    return {
-      x: 0,
-      y: 0,
-      width: toEven(compositionWidth, 2),
-      height: toEven(compositionHeight, 2),
-      fit: fitDefault,
-    }
+    x = 0
+    y = 0
+    width = toEven(compositionWidth, 2)
+    height = toEven(compositionHeight, 2)
+  } else {
+    fit =
+      clip.layout.fit === "cover" || clip.layout.fit === "stretch"
+        ? clip.layout.fit
+        : fitDefault
+    // Even size/position avoids "Padded dimensions cannot be smaller than input"
+    // after format=yuva420p rounds odd frames up.
+    x = toEven(clip.layout.x, 0)
+    y = toEven(clip.layout.y, 0)
+    width = toEven(clip.layout.width, 2)
+    height = toEven(clip.layout.height, 2)
   }
-  const fit =
-    clip.layout.fit === "cover" || clip.layout.fit === "stretch"
-      ? clip.layout.fit
-      : fitDefault
-  // Even size/position avoids "Padded dimensions cannot be smaller than input"
-  // after format=yuva420p rounds odd frames up.
-  return {
-    x: toEven(clip.layout.x, 0),
-    y: toEven(clip.layout.y, 0),
-    width: toEven(clip.layout.width, 2),
-    height: toEven(clip.layout.height, 2),
-    fit,
+
+  // Circle masks fill a square (same as the editor preview).
+  if (clip.mask && clip.mask.type === "circle") {
+    const side = toEven(Math.min(width, height), 2)
+    const cx = x + width / 2
+    const cy = y + height / 2
+    x = toEven(cx - side / 2, 0)
+    y = toEven(cy - side / 2, 0)
+    width = side
+    height = side
+    fit = "cover"
   }
+
+  return { x, y, width, height, fit }
 }
 
 /** Build the scale/pad/crop chain that sizes media into the clip layout box. */
@@ -221,6 +236,16 @@ function buildFadeFilter(clipDur, fadeIn, fadeOut) {
     parts.push(`fade=t=out:st=${ffFloat(st)}:d=${ffFloat(outDur)}:alpha=1`)
   }
   return parts.join(",")
+}
+
+/** Shape mask inside the layout box (alpha only). */
+function buildMaskFilter(mask) {
+  if (!mask || mask.type !== "circle") return ""
+  // geq requires a luminance expression; copy luma and rewrite alpha to a circle.
+  return (
+    `geq=lum='p(X,Y)':` +
+    `a='if(lte(pow(X-W/2\\,2)+pow(Y-H/2\\,2)\\,pow(min(W\\,H)/2\\,2))\\,255\\,0)'`
+  )
 }
 
 function effectiveDuration(doc) {
@@ -315,11 +340,13 @@ function buildSinglePassJob(doc, mediaRoot, outPath) {
     const layout = resolveClipLayout(clip, width, height)
     const { fadeIn, fadeOut } = effectiveFades(clip, allVisualClips)
     const fadeFilter = buildFadeFilter(clipDur, fadeIn, fadeOut)
+    const maskFilter = buildMaskFilter(clip.mask)
     const label = `vc${preparedVideoLabels.length}`
     filterParts.push(
       `[${inputIndex}:v]` +
         `fps=${FPS},` +
         `${buildLayoutScaleFilter(layout)}` +
+        (maskFilter ? `,${maskFilter}` : "") +
         (fadeFilter ? `,${fadeFilter}` : "") +
         `,setpts=PTS-STARTPTS+${ffFloat(clip.start)}/TB` +
         `[${label}]`

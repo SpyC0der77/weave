@@ -118,16 +118,16 @@ function MediaLibrary({
             <TabsContent
               key={filter.value}
               value={filter.value}
-              className="mt-0 min-h-0 overflow-hidden p-0"
+              className="mt-0 min-h-0 flex-1 overflow-hidden p-0"
             >
               <ScrollArea className="h-full">
                 {loading ? (
-                  <p className="p-3 text-xs text-muted-foreground">
+                  <p className="px-3 py-6 text-center text-xs text-muted-foreground">
                     Loading media…
                   </p>
                 ) : filtered.length === 0 ? (
-                  <p className="p-3 text-xs text-muted-foreground">
-                    No media files in <span className="font-mono">media/</span>
+                  <p className="px-3 py-6 text-center text-xs text-muted-foreground">
+                    No media found
                   </p>
                 ) : (
                   <div className="grid grid-cols-2 gap-2 p-3">
@@ -139,19 +139,15 @@ function MediaLibrary({
                         onDragStart={(e) => setMediaDragData(e, item.id)}
                         onClick={() => onSelect(item.id)}
                         className={cn(
-                          "group flex cursor-grab flex-col gap-1.5 rounded-lg border border-transparent p-1.5 text-left transition-colors outline-none active:cursor-grabbing hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring",
-                          selectedId === item.id &&
-                            "border-sidebar-border bg-sidebar-accent"
+                          "rounded-lg border p-1.5 text-left transition-colors outline-none",
+                          selectedId === item.id
+                            ? "border-sidebar-ring bg-sidebar-accent"
+                            : "border-transparent hover:bg-sidebar-accent/60"
                         )}
                       >
                         <MediaThumb item={item} />
-                        <div className="min-w-0 px-0.5">
-                          <p className="truncate text-[0.6875rem] font-medium leading-tight">
-                            {item.name}
-                          </p>
-                          <p className="text-[0.625rem] capitalize text-muted-foreground">
-                            {item.type}
-                          </p>
+                        <div className="mt-1.5 truncate px-0.5 text-[0.625rem] font-medium">
+                          {item.name}
                         </div>
                       </button>
                     ))}

@@ -24,6 +24,7 @@ export const CROSSFADE_TRANSITION = {
   id: "crossfade",
   type: "crossfade" as const,
   label: "Crossfade",
+  description: "Dissolve between overlapping clips on the same track",
   duration: DEFAULT_CROSSFADE_DURATION,
 }
 
