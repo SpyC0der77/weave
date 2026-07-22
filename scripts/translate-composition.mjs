@@ -248,6 +248,33 @@ function buildMaskFilter(mask) {
   )
 }
 
+/**
+ * Color equalizer — FFmpeg `eq` (same params as the editor / SVG preview).
+ * Defaults: contrast=1, brightness=0, saturation=1, gamma=1.
+ */
+function buildEqFilter(eq) {
+  if (!eq || typeof eq !== "object") return ""
+  const contrast = Number(eq.contrast)
+  const brightness = Number(eq.brightness)
+  const saturation = Number(eq.saturation)
+  const gamma = Number(eq.gamma)
+  const parts = []
+  if (Number.isFinite(contrast) && Math.abs(contrast - 1) > 0.0005) {
+    parts.push(`contrast=${ffFloat(contrast)}`)
+  }
+  if (Number.isFinite(brightness) && Math.abs(brightness) > 0.0005) {
+    parts.push(`brightness=${ffFloat(brightness)}`)
+  }
+  if (Number.isFinite(saturation) && Math.abs(saturation - 1) > 0.0005) {
+    parts.push(`saturation=${ffFloat(saturation)}`)
+  }
+  if (Number.isFinite(gamma) && Math.abs(gamma - 1) > 0.0005) {
+    parts.push(`gamma=${ffFloat(gamma)}`)
+  }
+  if (parts.length === 0) return ""
+  return `eq=${parts.join(":")}`
+}
+
 function effectiveDuration(doc) {
   let maxEnd = 0
   for (const layer of doc.layers) {
@@ -340,12 +367,14 @@ function buildSinglePassJob(doc, mediaRoot, outPath) {
     const layout = resolveClipLayout(clip, width, height)
     const { fadeIn, fadeOut } = effectiveFades(clip, allVisualClips)
     const fadeFilter = buildFadeFilter(clipDur, fadeIn, fadeOut)
+    const eqFilter = buildEqFilter(clip.eq)
     const maskFilter = buildMaskFilter(clip.mask)
     const label = `vc${preparedVideoLabels.length}`
     filterParts.push(
       `[${inputIndex}:v]` +
         `fps=${FPS},` +
         `${buildLayoutScaleFilter(layout)}` +
+        (eqFilter ? `,${eqFilter}` : "") +
         (maskFilter ? `,${maskFilter}` : "") +
         (fadeFilter ? `,${fadeFilter}` : "") +
         `,setpts=PTS-STARTPTS+${ffFloat(clip.start)}/TB` +

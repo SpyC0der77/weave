@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 
-import type { CompositionClipLayout, CompositionClipMask } from "@/composition"
+import type {
+  CompositionClipEq,
+  CompositionClipLayout,
+  CompositionClipMask,
+} from "@/composition"
+import { compactClipEq } from "@/composition"
 import {
   ResizableHandle,
   ResizablePanel,
@@ -490,6 +495,25 @@ export function Editor() {
     [handleApplyMask, selectedClipId]
   )
 
+  const handleEqChange = useCallback(
+    (eq: CompositionClipEq | undefined) => {
+      if (!selectedClipId) return
+      const compact = compactClipEq(eq)
+      setClips((prev) =>
+        prev.map((c) => {
+          if (c.id !== selectedClipId || c.type === "audio") return c
+          if (!compact) {
+            const next = { ...c }
+            delete next.eq
+            return next
+          }
+          return { ...c, eq: compact }
+        })
+      )
+    },
+    [selectedClipId]
+  )
+
   const selectedClip = useMemo(
     () => clips.find((c) => c.id === selectedClipId) ?? null,
     [clips, selectedClipId]
@@ -633,6 +657,7 @@ export function Editor() {
                 <EffectsPanel
                   clip={selectedClip}
                   onMaskChange={handleMaskRadioChange}
+                  onEqChange={handleEqChange}
                 />
               </ResizablePanel>
             </ResizablePanelGroup>

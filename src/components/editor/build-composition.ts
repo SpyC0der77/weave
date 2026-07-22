@@ -1,4 +1,5 @@
 import type { CompositionDocument, CompositionLayer } from "@/composition"
+import { compactClipEq } from "@/composition"
 import { computeTimelineDuration } from "@/components/editor/mock-data"
 import type { TimelineClip, TimelineTrack } from "@/components/editor/types"
 
@@ -68,6 +69,10 @@ function toCompositionClip(clip: TimelineClip) {
     ...(clip.fadeOut && clip.fadeOut > 0 ? { fadeOut: clip.fadeOut } : {}),
     ...(clip.transitionOut ? { transitionOut: clip.transitionOut } : {}),
     ...(clip.mask ? { mask: clip.mask } : {}),
+    ...(() => {
+      const eq = compactClipEq(clip.eq)
+      return eq ? { eq } : {}
+    })(),
   }
 }
 

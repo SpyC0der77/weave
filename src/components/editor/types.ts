@@ -1,4 +1,5 @@
 import type {
+  CompositionClipEq,
   CompositionClipLayout,
   CompositionClipMask,
 } from "@/composition"
@@ -61,6 +62,8 @@ export type TimelineClip = {
    * Editor-only — not written to composition JSON.
    */
   layoutBeforeMask?: ClipLayout
+  /** Optional color equalizer (FFmpeg eq / SVG preview) */
+  eq?: CompositionClipEq
 }
 
 export type TimelineTrack = {

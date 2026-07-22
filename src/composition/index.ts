@@ -3,6 +3,7 @@ export type {
   CompositionClipFit,
   CompositionClipLayout,
   CompositionClipMask,
+  CompositionClipEq,
   CompositionDocument,
   CompositionLayer,
   CompositionMediaType,
@@ -17,5 +18,15 @@ export {
   previewStackZIndex,
   resolveClipLayout,
 } from "./types"
+export {
+  CLIP_EQ_LIMITS,
+  DEFAULT_CLIP_EQ,
+  clipEqFilterId,
+  clipEqLinearParams,
+  compactClipEq,
+  isDefaultClipEq,
+  resolveClipEq,
+} from "./eq"
+export { ClipEqSvgFilters } from "./ClipEqSvgFilters"
 export { CompositionPreview } from "./CompositionPreview"
 export type { CompositionPreviewProps } from "./CompositionPreview"

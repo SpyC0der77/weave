@@ -2,6 +2,11 @@ import { useEffect, useMemo, useRef, type CSSProperties } from "react"
 
 import { cn } from "@/lib/utils"
 
+import { ClipEqSvgFilters } from "./ClipEqSvgFilters"
+import {
+  clipEqFilterId,
+  isDefaultClipEq,
+} from "./eq"
 import {
   compositionClipOpacity,
   previewStackZIndex,
@@ -75,6 +80,9 @@ function layoutStyle(
     opacity,
     ...(clip.mask?.type === "circle"
       ? { clipPath: "circle(closest-side at 50% 50%)" }
+      : {}),
+    ...(!isDefaultClipEq(clip.eq)
+      ? { filter: `url(#${clipEqFilterId(clip.id)})` }
       : {}),
   }
 }
@@ -321,6 +329,7 @@ export function CompositionPreview({
           : undefined
       }
     >
+      <ClipEqSvgFilters clips={allVisual} />
       {allVisual.map((clip) => {
         const src = resolveSrc(clip.path)
         const activeNow = isClipActive(clip, currentTime)

@@ -5,6 +5,10 @@
  * server) consume it. Paths are relative project paths (e.g. "media/1.mp4").
  */
 
+import type { CompositionClipEq } from "./eq"
+
+export type { CompositionClipEq } from "./eq"
+
 export type CompositionMediaType = "video" | "audio" | "image"
 
 /** How media fills its layout box. */
@@ -59,6 +63,8 @@ export type CompositionClip = {
   transitionOut?: CompositionTransitionOut
   /** Optional shape mask (e.g. circle PiP) */
   mask?: CompositionClipMask
+  /** Optional color equalizer (contrast / brightness / saturation / gamma) */
+  eq?: CompositionClipEq
 }
 
 export type CompositionLayer = {
