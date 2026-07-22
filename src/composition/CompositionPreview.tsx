@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils"
 import {
   compositionClipOpacity,
   getActiveClipsAtTime,
+  previewStackZIndex,
   resolveClipLayout,
   type CompositionClip,
   type CompositionClipFit,
@@ -255,13 +256,14 @@ export function CompositionPreview({
         visual.map((clip) => {
           const src = resolveSrc(clip.path)
           const opacity = compositionClipOpacity(clip, currentTime, allVisual)
+          const stackZ = previewStackZIndex(clip, visual)
           if (clip.type === "image") {
             return (
               <PreviewImage
                 key={clip.id}
                 clip={clip}
                 src={src}
-                zIndex={clip.zIndex}
+                zIndex={stackZ}
                 compositionWidth={composition.width}
                 compositionHeight={composition.height}
                 opacity={opacity}
@@ -275,7 +277,7 @@ export function CompositionPreview({
               src={src}
               currentTime={currentTime}
               isPlaying={isPlaying}
-              zIndex={clip.zIndex}
+              zIndex={stackZ}
               compositionWidth={composition.width}
               compositionHeight={composition.height}
               opacity={opacity}

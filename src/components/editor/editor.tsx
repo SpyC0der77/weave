@@ -36,6 +36,8 @@ import {
   applyCrossfade,
   clearTransitionsInvolving,
   findTransitionJunction,
+  removeCrossfade,
+  updateCrossfadeDuration,
 } from "./transitions"
 import type { MediaItem, TimelineClip } from "./types"
 import { VideoPreview } from "./video-preview"
@@ -390,12 +392,32 @@ export function Editor() {
       }
       setClips(result.clips)
       setSelectedClipId(junction.from.id)
-      toast.success(
-        `Crossfade ${snapToFrame(transitionDuration)}s applied`
-      )
+      toast.success(`Crossfade ${snapToFrame(transitionDuration)}s applied`)
     },
     [clips, pixelsPerSecond]
   )
+
+  const handleUpdateTransitionDuration = useCallback(
+    ({
+      fromClipId,
+      duration: nextDuration,
+    }: {
+      fromClipId: string
+      duration: number
+    }) => {
+      const result = updateCrossfadeDuration(clips, fromClipId, nextDuration)
+      if (result.error) {
+        toast.error(result.error)
+        return
+      }
+      setClips(result.clips)
+    },
+    [clips]
+  )
+
+  const handleRemoveTransition = useCallback((fromClipId: string) => {
+    setClips((prev) => removeCrossfade(prev, fromClipId))
+  }, [])
 
   const handleSetClipFades = useCallback(
     ({
@@ -520,6 +542,8 @@ export function Editor() {
               }
               onDropMedia={handleDropMedia}
               onDropTransition={handleDropTransition}
+              onUpdateTransitionDuration={handleUpdateTransitionDuration}
+              onRemoveTransition={handleRemoveTransition}
               onMoveClip={handleMoveClip}
               onTrimClip={handleTrimClip}
               onDeleteClip={handleDeleteClip}

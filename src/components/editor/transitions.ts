@@ -4,7 +4,7 @@ import { FRAME_DURATION, snapToFrame } from "./timeline-snap"
 export const TRANSITION_DRAG_MIME = "application/x-weave-transition"
 
 export const DEFAULT_FADE_DURATION = 0.5
-export const DEFAULT_CROSSFADE_DURATION = 1
+export const DEFAULT_CROSSFADE_DURATION = 0.5
 
 export type TransitionType = "crossfade"
 
@@ -19,35 +19,13 @@ export type ClipTransitionOut = {
   toClipId: string
 }
 
-export const TRANSITION_PRESETS: Array<{
-  id: string
-  type: TransitionType
-  label: string
-  description: string
-  duration: number
-}> = [
-  {
-    id: "crossfade-0.5",
-    type: "crossfade",
-    label: "Crossfade",
-    description: "0.5s blend",
-    duration: 0.5,
-  },
-  {
-    id: "crossfade-1",
-    type: "crossfade",
-    label: "Crossfade",
-    description: "1s blend",
-    duration: 1,
-  },
-  {
-    id: "crossfade-2",
-    type: "crossfade",
-    label: "Crossfade",
-    description: "2s blend",
-    duration: 2,
-  },
-]
+/** Single gallery item — duration is edited on the timeline overlap. */
+export const CROSSFADE_TRANSITION = {
+  id: "crossfade",
+  type: "crossfade" as const,
+  label: "Crossfade",
+  duration: DEFAULT_CROSSFADE_DURATION,
+}
 
 export function setTransitionDragData(
   event: { dataTransfer: DataTransfer },
@@ -237,16 +215,51 @@ export function applyCrossfade(
   return { clips: next }
 }
 
-/** Effective fade-in/out including crossfade contribution. */
+/** Change an existing crossfade duration (repositions the incoming clip). */
+export function updateCrossfadeDuration(
+  clips: TimelineClip[],
+  fromClipId: string,
+  duration: number
+): { clips: TimelineClip[]; error?: string } {
+  const from = clips.find((c) => c.id === fromClipId)
+  const toId = from?.transitionOut?.toClipId
+  if (!from?.transitionOut || !toId) {
+    return { clips, error: "No crossfade on this clip" }
+  }
+  return applyCrossfade(clips, from.id, toId, duration)
+}
+
+/** Remove a crossfade and abut the clips (incoming starts at outgoing end). */
+export function removeCrossfade(
+  clips: TimelineClip[],
+  fromClipId: string
+): TimelineClip[] {
+  const from = clips.find((c) => c.id === fromClipId)
+  const toId = from?.transitionOut?.toClipId
+  if (!from?.transitionOut || !toId) return clips
+
+  const to = clips.find((c) => c.id === toId)
+  const abutStart = snapToFrame(from.start + from.duration)
+
+  return clips.map((clip) => {
+    if (clip.id === fromClipId) {
+      return { ...clip, transitionOut: undefined }
+    }
+    if (clip.id === toId && to) {
+      return { ...clip, start: abutStart }
+    }
+    return clip
+  })
+}
+
+/** Effective fade-in/out including crossfade (incoming fade-in only). */
 export function effectiveClipFades(
   clip: Pick<TimelineClip, "id" | "fadeIn" | "fadeOut" | "transitionOut">,
   clips: Array<Pick<TimelineClip, "id" | "transitionOut">>
 ): { fadeIn: number; fadeOut: number } {
   let fadeIn = clip.fadeIn ?? 0
-  let fadeOut = clip.fadeOut ?? 0
-  if (clip.transitionOut) {
-    fadeOut = Math.max(fadeOut, clip.transitionOut.duration)
-  }
+  const fadeOut = clip.fadeOut ?? 0
+  // Keep the outgoing clip opaque; only the incoming fades in over it.
   const incoming = clips.find((c) => c.transitionOut?.toClipId === clip.id)
   if (incoming?.transitionOut) {
     fadeIn = Math.max(fadeIn, incoming.transitionOut.duration)

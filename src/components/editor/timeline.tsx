@@ -23,6 +23,7 @@ import { getMediaDragId, MEDIA_DRAG_MIME } from "@/lib/media-library"
 import { cn } from "@/lib/utils"
 
 import { resolveLeftTrim, resolveRightTrim } from "./clip-placement"
+import { CrossfadeOverlapControl } from "./crossfade-overlap-control"
 import { snapClipStart, snapToFrame, FRAME_DURATION } from "./timeline-snap"
 import {
   DEFAULT_FADE_DURATION,
@@ -54,6 +55,11 @@ type TimelineProps = {
     trackId: string
     time: number
   }) => void
+  onUpdateTransitionDuration: (payload: {
+    fromClipId: string
+    duration: number
+  }) => void
+  onRemoveTransition: (fromClipId: string) => void
   onMoveClip: (payload: {
     clipId: string
     trackId: string
@@ -119,6 +125,8 @@ export function Timeline({
   onZoom,
   onDropMedia,
   onDropTransition,
+  onUpdateTransitionDuration,
+  onRemoveTransition,
   onMoveClip,
   onTrimClip,
   onDeleteClip,
@@ -680,15 +688,15 @@ export function Timeline({
                   {trackClips.map((clip) => {
                     const isActive =
                       drag?.clipId === clip.id || selectedClipId === clip.id
-                    const crossfadeOut =
-                      clip.transitionOut?.type === "crossfade"
-                        ? clip.transitionOut.duration
-                        : 0
-                    const crossfadeIn = displayClips.find(
-                      (c) =>
-                        c.transitionOut?.toClipId === clip.id &&
-                        c.transitionOut.type === "crossfade"
-                    )?.transitionOut?.duration
+                    const fadeOutHint = clip.fadeOut ?? 0
+                    const fadeInHint = Math.max(
+                      clip.fadeIn ?? 0,
+                      displayClips.find(
+                        (c) =>
+                          c.transitionOut?.toClipId === clip.id &&
+                          c.transitionOut.type === "crossfade"
+                      )?.transitionOut?.duration ?? 0
+                    )
                     return (
                       <div
                         key={clip.id}
@@ -711,59 +719,28 @@ export function Timeline({
                         }}
                         title={`${clip.name} (${formatTimecode(clip.duration).slice(0, 5)})`}
                       >
-                        {(clip.fadeIn ?? 0) > 0 ? (
+                        {fadeInHint > 0 ? (
                           <div
                             className="pointer-events-none absolute inset-y-0 left-0 bg-linear-to-r from-black/45 to-transparent"
                             style={{
-                              width: Math.min(
-                                100,
-                                ((clip.fadeIn ?? 0) / clip.duration) * 100
-                              ) + "%",
+                              width:
+                                Math.min(
+                                  100,
+                                  (fadeInHint / clip.duration) * 100
+                                ) + "%",
                             }}
                           />
                         ) : null}
-                        {(clip.fadeOut ?? 0) > 0 || crossfadeOut > 0 ? (
+                        {fadeOutHint > 0 ? (
                           <div
                             className="pointer-events-none absolute inset-y-0 right-0 bg-linear-to-l from-black/45 to-transparent"
                             style={{
                               width:
                                 Math.min(
                                   100,
-                                  (Math.max(clip.fadeOut ?? 0, crossfadeOut) /
-                                    clip.duration) *
-                                    100
+                                  (fadeOutHint / clip.duration) * 100
                                 ) + "%",
                             }}
-                          />
-                        ) : null}
-                        {crossfadeOut > 0 ? (
-                          <div
-                            className="pointer-events-none absolute inset-y-0 right-0 z-1 border-r-2 border-dashed border-white/70"
-                            style={{
-                              width:
-                                Math.min(
-                                  100,
-                                  (crossfadeOut / clip.duration) * 100
-                                ) + "%",
-                              background:
-                                "repeating-linear-gradient(-45deg, transparent, transparent 3px, rgba(255,255,255,0.2) 3px, rgba(255,255,255,0.2) 6px)",
-                            }}
-                            title={`Crossfade ${crossfadeOut}s`}
-                          />
-                        ) : null}
-                        {crossfadeIn && crossfadeIn > 0 ? (
-                          <div
-                            className="pointer-events-none absolute inset-y-0 left-0 z-1 border-l-2 border-dashed border-white/70"
-                            style={{
-                              width:
-                                Math.min(
-                                  100,
-                                  (crossfadeIn / clip.duration) * 100
-                                ) + "%",
-                              background:
-                                "repeating-linear-gradient(-45deg, transparent, transparent 3px, rgba(255,255,255,0.2) 3px, rgba(255,255,255,0.2) 6px)",
-                            }}
-                            title={`Crossfade ${crossfadeIn}s`}
                           />
                         ) : null}
                         <div
@@ -807,6 +784,40 @@ export function Timeline({
                           }
                         />
                       </div>
+                    )
+                  })}
+                  {trackClips.map((from) => {
+                    if (from.transitionOut?.type !== "crossfade") return null
+                    const to = trackClips.find(
+                      (c) => c.id === from.transitionOut?.toClipId
+                    )
+                    if (!to) return null
+                    const fromEnd = from.start + from.duration
+                    const toEnd = to.start + to.duration
+                    const overlapStart = Math.max(from.start, to.start)
+                    const overlapEnd = Math.min(fromEnd, toEnd)
+                    const overlapDur = overlapEnd - overlapStart
+                    if (overlapDur <= 0) return null
+                    const maxDuration = Math.min(
+                      from.duration * 0.5,
+                      to.duration * 0.5
+                    )
+                    return (
+                      <CrossfadeOverlapControl
+                        key={`xfade-${from.id}`}
+                        fromClipId={from.id}
+                        duration={from.transitionOut.duration}
+                        maxDuration={Math.max(FRAME_DURATION, maxDuration)}
+                        leftPx={overlapStart * pixelsPerSecond}
+                        widthPx={overlapDur * pixelsPerSecond}
+                        onChangeDuration={(fromClipId, nextDuration) =>
+                          onUpdateTransitionDuration({
+                            fromClipId,
+                            duration: nextDuration,
+                          })
+                        }
+                        onRemove={onRemoveTransition}
+                      />
                     )
                   })}
                   {transitionDropHint?.trackId === track.id

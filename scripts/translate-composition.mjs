@@ -199,9 +199,8 @@ function buildLayoutScaleFilter(layout) {
 function effectiveFades(clip, siblings) {
   let fadeIn = Number(clip.fadeIn) > 0 ? Number(clip.fadeIn) : 0
   let fadeOut = Number(clip.fadeOut) > 0 ? Number(clip.fadeOut) : 0
-  if (clip.transitionOut?.duration > 0) {
-    fadeOut = Math.max(fadeOut, Number(clip.transitionOut.duration))
-  }
+  // Crossfade: only fade the incoming clip in over an opaque outgoing clip
+  // so overlay compositing equals A*(1-t)+B*t (no black bleed).
   const incoming = siblings.find((c) => c.transitionOut?.toClipId === clip.id)
   if (incoming?.transitionOut?.duration > 0) {
     fadeIn = Math.max(fadeIn, Number(incoming.transitionOut.duration))

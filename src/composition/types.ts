@@ -93,23 +93,39 @@ export function getActiveClipsAtTime(
     }
   }
 
-  return active.sort((a, b) => a.zIndex - b.zIndex)
+  // Match the translator: lower layer z first, then earlier start under later
+  // start so same-track crossfades paint the incoming clip on top.
+  return active.sort((a, b) => {
+    if (a.zIndex !== b.zIndex) return a.zIndex - b.zIndex
+    if (a.start !== b.start) return a.start - b.start
+    return a.id.localeCompare(b.id)
+  })
+}
+
+/**
+ * Paint order for preview: layer z-index, then timeline start within a layer.
+ * Later-starting clips (crossfade incoming) must sit above earlier ones.
+ */
+export function previewStackZIndex(
+  clip: CompositionClip & { zIndex: number },
+  orderedActive: Array<CompositionClip & { zIndex: number }>
+): number {
+  const index = orderedActive.findIndex((c) => c.id === clip.id)
+  return clip.zIndex * 1000 + (index >= 0 ? index : 0)
 }
 
 export function compositionClipDuration(clip: CompositionClip): number {
   return Math.max(0, clip.end - clip.start)
 }
 
-/** Fade durations including crossfade contribution from linked clips. */
+/** Fade durations including crossfade (incoming fade-in only). */
 export function effectiveCompositionFades(
   clip: CompositionClip,
   siblings: CompositionClip[]
 ): { fadeIn: number; fadeOut: number } {
   let fadeIn = clip.fadeIn ?? 0
-  let fadeOut = clip.fadeOut ?? 0
-  if (clip.transitionOut) {
-    fadeOut = Math.max(fadeOut, clip.transitionOut.duration)
-  }
+  const fadeOut = clip.fadeOut ?? 0
+  // Keep the outgoing clip opaque; only the incoming fades in over it.
   const incoming = siblings.find((c) => c.transitionOut?.toClipId === clip.id)
   if (incoming?.transitionOut) {
     fadeIn = Math.max(fadeIn, incoming.transitionOut.duration)

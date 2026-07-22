@@ -13,6 +13,7 @@ export {
   compositionClipOpacity,
   effectiveCompositionFades,
   getActiveClipsAtTime,
+  previewStackZIndex,
   resolveClipLayout,
 } from "./types"
 export { CompositionPreview } from "./CompositionPreview"
