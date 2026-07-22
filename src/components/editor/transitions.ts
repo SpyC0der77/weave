@@ -4,6 +4,7 @@ import { FRAME_DURATION, snapToFrame } from "./timeline-snap"
 export const TRANSITION_DRAG_MIME = "application/x-weave-transition"
 
 export const DEFAULT_FADE_DURATION = 0.5
+export const MAX_FADE_DURATION = 4
 export const DEFAULT_CROSSFADE_DURATION = 0.5
 
 export type TransitionType = "crossfade" | "wipe" | "smoothwipe" | "iris"

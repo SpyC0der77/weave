@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react"
-import { ChevronDown, Square } from "lucide-react"
+import { ChevronDown, Circle, Minus } from "lucide-react"
 
 import {
   CLIP_EQ_LIMITS,
@@ -25,6 +25,7 @@ import { CIRCLE_MASK, NONE_MASK, type MaskType } from "./masks"
 import { FRAME_DURATION, snapToFrame } from "./timeline-snap"
 import {
   DEFAULT_FADE_DURATION,
+  MAX_FADE_DURATION,
   transitionLabel,
   usesWipeDirection,
   WIPE_DIRECTIONS,
@@ -96,12 +97,10 @@ function EffectsSection({
 function MaskOption({
   value,
   label,
-  description,
   icon,
 }: {
   value: MaskType
   label: string
-  description: string
   icon: ReactNode
 }) {
   const id = `mask-${value}`
@@ -109,21 +108,16 @@ function MaskOption({
     <Label
       htmlFor={id}
       className={cn(
-        "flex cursor-pointer items-start gap-3 rounded-lg border border-sidebar-border bg-sidebar-accent/30 p-2.5 transition-colors",
+        "flex cursor-pointer items-center gap-3 rounded-lg border border-sidebar-border bg-sidebar-accent/30 p-2.5 transition-colors",
         "hover:bg-sidebar-accent/60 has-data-checked:border-sidebar-ring has-data-checked:bg-sidebar-accent"
       )}
     >
-      <RadioGroupItem value={value} id={id} className="mt-0.5" />
-      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+      <RadioGroupItem value={value} id={id} />
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">
         <div className="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted">
           {icon}
         </div>
-        <div className="min-w-0">
-          <p className="text-[0.6875rem] font-medium leading-tight">{label}</p>
-          <p className="mt-0.5 text-[0.625rem] font-normal text-muted-foreground">
-            {description}
-          </p>
-        </div>
+        <p className="text-[0.6875rem] font-medium leading-tight">{label}</p>
       </div>
     </Label>
   )
@@ -302,28 +296,33 @@ function FadeRow({
       </div>
       <div
         className={cn(
-          "mt-2 flex items-center gap-2",
+          "mt-2 space-y-1.5",
           !enabled && "pointer-events-none opacity-40"
         )}
       >
-        <Input
-          id={`${id}-duration`}
-          type="number"
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[0.625rem] text-muted-foreground">
+            Duration
+          </span>
+          <span className="tabular-nums text-[0.625rem] text-muted-foreground">
+            {duration.toFixed(2)}s
+          </span>
+        </div>
+        <Slider
           min={FRAME_DURATION}
+          max={MAX_FADE_DURATION}
           step={FRAME_DURATION}
           disabled={!enabled}
-          value={duration}
+          value={[Math.min(MAX_FADE_DURATION, Math.max(FRAME_DURATION, duration))]}
           aria-label={`${label} duration in seconds`}
-          className="h-7 flex-1 font-mono text-xs"
-          onChange={(e) => {
-            const next = snapToFrame(Number(e.target.value))
-            if (!Number.isFinite(next) || next < FRAME_DURATION) return
-            onDurationChange(next)
+          onValueChange={(next) => {
+            const v = Array.isArray(next) ? next[0] : next
+            if (typeof v !== "number") return
+            onDurationChange(
+              Math.min(MAX_FADE_DURATION, Math.max(FRAME_DURATION, snapToFrame(v)))
+            )
           }}
         />
-        <span className="shrink-0 text-[0.625rem] text-muted-foreground">
-          sec
-        </span>
       </div>
     </div>
   )
@@ -342,11 +341,15 @@ function ClipFadeControls({
 }) {
   const fadeInEnabled = (clip.fadeIn ?? 0) > 0
   const fadeOutEnabled = (clip.fadeOut ?? 0) > 0
-  const [fadeInDuration, setFadeInDuration] = useState(
-    fadeInEnabled ? clip.fadeIn! : DEFAULT_FADE_DURATION
+  const [fadeInDuration, setFadeInDuration] = useState(() =>
+    fadeInEnabled
+      ? Math.min(MAX_FADE_DURATION, clip.fadeIn!)
+      : DEFAULT_FADE_DURATION
   )
-  const [fadeOutDuration, setFadeOutDuration] = useState(
-    fadeOutEnabled ? clip.fadeOut! : DEFAULT_FADE_DURATION
+  const [fadeOutDuration, setFadeOutDuration] = useState(() =>
+    fadeOutEnabled
+      ? Math.min(MAX_FADE_DURATION, clip.fadeOut!)
+      : DEFAULT_FADE_DURATION
   )
 
   return (
@@ -355,20 +358,27 @@ function ClipFadeControls({
         id="fade-in"
         label="Fade in"
         enabled={fadeInEnabled}
-        duration={fadeInEnabled ? clip.fadeIn! : fadeInDuration}
+        duration={
+          fadeInEnabled
+            ? Math.min(MAX_FADE_DURATION, clip.fadeIn!)
+            : fadeInDuration
+        }
         onEnabledChange={(enabled) => {
           onSetClipFades({
             clipId: clip.id,
-            fadeIn: enabled ? fadeInDuration : 0,
+            fadeIn: enabled
+              ? Math.min(MAX_FADE_DURATION, fadeInDuration)
+              : 0,
             fadeOut: clip.fadeOut,
           })
         }}
         onDurationChange={(duration) => {
-          setFadeInDuration(duration)
+          const next = Math.min(MAX_FADE_DURATION, duration)
+          setFadeInDuration(next)
           if (!fadeInEnabled) return
           onSetClipFades({
             clipId: clip.id,
-            fadeIn: duration,
+            fadeIn: next,
             fadeOut: clip.fadeOut,
           })
         }}
@@ -377,21 +387,28 @@ function ClipFadeControls({
         id="fade-out"
         label="Fade out"
         enabled={fadeOutEnabled}
-        duration={fadeOutEnabled ? clip.fadeOut! : fadeOutDuration}
+        duration={
+          fadeOutEnabled
+            ? Math.min(MAX_FADE_DURATION, clip.fadeOut!)
+            : fadeOutDuration
+        }
         onEnabledChange={(enabled) => {
           onSetClipFades({
             clipId: clip.id,
             fadeIn: clip.fadeIn,
-            fadeOut: enabled ? fadeOutDuration : 0,
+            fadeOut: enabled
+              ? Math.min(MAX_FADE_DURATION, fadeOutDuration)
+              : 0,
           })
         }}
         onDurationChange={(duration) => {
-          setFadeOutDuration(duration)
+          const next = Math.min(MAX_FADE_DURATION, duration)
+          setFadeOutDuration(next)
           if (!fadeOutEnabled) return
           onSetClipFades({
             clipId: clip.id,
             fadeIn: clip.fadeIn,
-            fadeOut: duration,
+            fadeOut: next,
           })
         }}
       />
@@ -464,16 +481,12 @@ function ClipEffects({
           <MaskOption
             value={NONE_MASK.type}
             label={NONE_MASK.label}
-            description={NONE_MASK.description}
-            icon={<Square className="size-4 text-muted-foreground" />}
+            icon={<Minus className="size-4 text-muted-foreground" />}
           />
           <MaskOption
             value={CIRCLE_MASK.type}
             label={CIRCLE_MASK.label}
-            description={CIRCLE_MASK.description}
-            icon={
-              <div className="size-5 overflow-hidden rounded-full bg-[linear-gradient(135deg,oklch(0.55_0.12_250),oklch(0.55_0.1_320))]" />
-            }
+            icon={<Circle className="size-4 text-muted-foreground" />}
           />
         </RadioGroup>
       </EffectsSection>
@@ -528,10 +541,6 @@ function ClipEffects({
             step={CLIP_EQ_LIMITS.gamma.step}
             onChange={(gamma) => patchEq({ gamma })}
           />
-          <p className="text-[0.625rem] text-muted-foreground">
-            Matches FFmpeg <code className="text-[0.6rem]">eq</code> in the
-            final render. Preview uses SVG filters.
-          </p>
         </div>
       </EffectsSection>
     </div>
