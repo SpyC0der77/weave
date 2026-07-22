@@ -177,12 +177,13 @@ function resolveClipLayout(clip, compositionWidth, compositionHeight) {
 function buildLayoutScaleFilter(layout) {
   const { width, height, fit } = layout
   if (fit === "stretch") {
-    return `scale=${width}:${height}`
+    return `scale=${width}:${height},format=yuva420p`
   }
   if (fit === "cover") {
     return (
       `scale=${width}:${height}:force_original_aspect_ratio=increase,` +
-      `crop=${width}:${height}`
+      `crop=${width}:${height},` +
+      `format=yuva420p`
     )
   }
   // contain — letterbox inside a transparent box so overlay only covers the layout rect.
@@ -193,6 +194,34 @@ function buildLayoutScaleFilter(layout) {
     `format=yuva420p,` +
     `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=0x00000000`
   )
+}
+
+function effectiveFades(clip, siblings) {
+  let fadeIn = Number(clip.fadeIn) > 0 ? Number(clip.fadeIn) : 0
+  let fadeOut = Number(clip.fadeOut) > 0 ? Number(clip.fadeOut) : 0
+  if (clip.transitionOut?.duration > 0) {
+    fadeOut = Math.max(fadeOut, Number(clip.transitionOut.duration))
+  }
+  const incoming = siblings.find((c) => c.transitionOut?.toClipId === clip.id)
+  if (incoming?.transitionOut?.duration > 0) {
+    fadeIn = Math.max(fadeIn, Number(incoming.transitionOut.duration))
+  }
+  return { fadeIn, fadeOut }
+}
+
+/** Clip-local alpha fades (before setpts places the clip on the timeline). */
+function buildFadeFilter(clipDur, fadeIn, fadeOut) {
+  const parts = []
+  const inDur = Math.min(fadeIn, clipDur)
+  const outDur = Math.min(fadeOut, clipDur)
+  if (inDur > 0.001) {
+    parts.push(`fade=t=in:st=0:d=${ffFloat(inDur)}:alpha=1`)
+  }
+  if (outDur > 0.001) {
+    const st = Math.max(0, clipDur - outDur)
+    parts.push(`fade=t=out:st=${ffFloat(st)}:d=${ffFloat(outDur)}:alpha=1`)
+  }
+  return parts.join(",")
 }
 
 function effectiveDuration(doc) {
@@ -239,6 +268,7 @@ function buildSinglePassJob(doc, mediaRoot, outPath) {
   const videoClips = videoLayers.flatMap((layer) =>
     layer.clips.map((clip) => ({ clip, layerId: layer.id, zIndex: layer.zIndex }))
   )
+  const allVisualClips = videoClips.map(({ clip }) => clip)
   const audioClips = audioLayers.flatMap((layer) =>
     layer.clips.map((clip) => ({ clip, layerId: layer.id, zIndex: layer.zIndex }))
   )
@@ -284,12 +314,15 @@ function buildSinglePassJob(doc, mediaRoot, outPath) {
     }
 
     const layout = resolveClipLayout(clip, width, height)
+    const { fadeIn, fadeOut } = effectiveFades(clip, allVisualClips)
+    const fadeFilter = buildFadeFilter(clipDur, fadeIn, fadeOut)
     const label = `vc${preparedVideoLabels.length}`
     filterParts.push(
       `[${inputIndex}:v]` +
         `fps=${FPS},` +
-        `${buildLayoutScaleFilter(layout)},` +
-        `setpts=PTS-STARTPTS+${ffFloat(clip.start)}/TB` +
+        `${buildLayoutScaleFilter(layout)}` +
+        (fadeFilter ? `,${fadeFilter}` : "") +
+        `,setpts=PTS-STARTPTS+${ffFloat(clip.start)}/TB` +
         `[${label}]`
     )
     preparedVideoLabels.push({ label, x: layout.x, y: layout.y })

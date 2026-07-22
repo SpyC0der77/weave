@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { Film, Image, Music2, Search, Upload } from "lucide-react"
+import { Blend, Film, Image, Music2, Search, Upload } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -9,6 +9,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { setMediaDragData } from "@/lib/media-library"
 import { cn } from "@/lib/utils"
 
+import {
+  setTransitionDragData,
+  TRANSITION_PRESETS,
+} from "./transitions"
 import type { MediaItem, MediaType } from "./types"
 import { formatDuration } from "./utils"
 
@@ -65,9 +69,9 @@ function MediaThumb({ item }: { item: MediaItem }) {
   )
 }
 
-export function MediaPanel({
+function MediaLibrary({
   items,
-  loading = false,
+  loading,
   selectedId,
   onSelect,
 }: MediaPanelProps) {
@@ -80,14 +84,7 @@ export function MediaPanel({
   }, [items, query])
 
   return (
-    <aside className="flex h-full min-h-0 flex-col bg-sidebar text-sidebar-foreground">
-      <div className="flex items-center justify-between border-b border-sidebar-border px-3 py-2">
-        <h2 className="text-xs font-medium">Media</h2>
-        <Button variant="ghost" size="icon-xs" aria-label="Import media">
-          <Upload />
-        </Button>
-      </div>
-
+    <>
       <div className="border-b border-sidebar-border px-3 py-2">
         <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -164,6 +161,93 @@ export function MediaPanel({
             </TabsContent>
           )
         })}
+      </Tabs>
+    </>
+  )
+}
+
+function TransitionsLibrary() {
+  return (
+    <ScrollArea className="min-h-0 flex-1">
+      <div className="space-y-2 p-3">
+        <p className="text-[0.625rem] text-muted-foreground">
+          Drag a crossfade onto the junction between two clips on the same
+          track. Clips will overlap by the transition duration.
+        </p>
+        <div className="grid grid-cols-1 gap-2">
+          {TRANSITION_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              draggable
+              onDragStart={(e) =>
+                setTransitionDragData(e, {
+                  type: preset.type,
+                  duration: preset.duration,
+                })
+              }
+              className="flex cursor-grab items-center gap-3 rounded-lg border border-sidebar-border bg-sidebar-accent/40 p-2.5 text-left transition-colors outline-none active:cursor-grabbing hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+            >
+              <div className="flex size-12 shrink-0 items-center justify-center rounded-md bg-[linear-gradient(135deg,oklch(0.55_0.1_320)_0%,oklch(0.55_0.1_320)_45%,oklch(0.55_0.12_250)_55%,oklch(0.55_0.12_250)_100%)]">
+                <Blend className="size-5 text-white drop-shadow" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[0.6875rem] font-medium leading-tight">
+                  {preset.label}
+                </p>
+                <p className="text-[0.625rem] text-muted-foreground">
+                  {preset.description}
+                </p>
+              </div>
+            </button>
+          ))}
+        </div>
+      </div>
+    </ScrollArea>
+  )
+}
+
+export function MediaPanel({
+  items,
+  loading = false,
+  selectedId,
+  onSelect,
+}: MediaPanelProps) {
+  return (
+    <aside className="flex h-full min-h-0 flex-col bg-sidebar text-sidebar-foreground">
+      <Tabs defaultValue="media" className="flex min-h-0 flex-1 flex-col gap-0">
+        <div className="flex items-center justify-between gap-2 border-b border-sidebar-border px-3 py-2">
+          <TabsList className="h-7">
+            <TabsTrigger value="media" className="px-2.5 text-xs">
+              Media
+            </TabsTrigger>
+            <TabsTrigger value="transitions" className="px-2.5 text-xs">
+              Transitions
+            </TabsTrigger>
+          </TabsList>
+          <Button variant="ghost" size="icon-xs" aria-label="Import media">
+            <Upload />
+          </Button>
+        </div>
+
+        <TabsContent
+          value="media"
+          className="mt-0 flex min-h-0 flex-1 flex-col overflow-hidden p-0"
+        >
+          <MediaLibrary
+            items={items}
+            loading={loading}
+            selectedId={selectedId}
+            onSelect={onSelect}
+          />
+        </TabsContent>
+
+        <TabsContent
+          value="transitions"
+          className="mt-0 flex min-h-0 flex-1 flex-col overflow-hidden p-0"
+        >
+          <TransitionsLibrary />
+        </TabsContent>
       </Tabs>
     </aside>
   )

@@ -1,8 +1,9 @@
-import { useEffect, useRef, type CSSProperties } from "react"
+import { useEffect, useMemo, useRef, type CSSProperties } from "react"
 
 import { cn } from "@/lib/utils"
 
 import {
+  compositionClipOpacity,
   getActiveClipsAtTime,
   resolveClipLayout,
   type CompositionClip,
@@ -43,7 +44,8 @@ function layoutStyle(
   clip: CompositionClip,
   compositionWidth: number,
   compositionHeight: number,
-  zIndex: number
+  zIndex: number,
+  opacity: number
 ): CSSProperties {
   const layout = resolveClipLayout(clip, compositionWidth, compositionHeight)
   return {
@@ -54,6 +56,7 @@ function layoutStyle(
     height: `${(layout.height / compositionHeight) * 100}%`,
     zIndex,
     objectFit: objectFitFor(layout.fit),
+    opacity,
   }
 }
 
@@ -65,6 +68,7 @@ function PreviewVideo({
   zIndex,
   compositionWidth,
   compositionHeight,
+  opacity,
 }: {
   clip: CompositionClip
   src: string
@@ -73,6 +77,7 @@ function PreviewVideo({
   zIndex: number
   compositionWidth: number
   compositionHeight: number
+  opacity: number
 }) {
   const ref = useRef<HTMLVideoElement>(null)
   const localTime = mediaLocalTime(clip, currentTime)
@@ -102,7 +107,13 @@ function PreviewVideo({
       data-layer-z={zIndex}
       src={src}
       className="pointer-events-none"
-      style={layoutStyle(clip, compositionWidth, compositionHeight, zIndex)}
+      style={layoutStyle(
+        clip,
+        compositionWidth,
+        compositionHeight,
+        zIndex,
+        opacity
+      )}
       muted
       playsInline
       preload="auto"
@@ -116,12 +127,14 @@ function PreviewImage({
   zIndex,
   compositionWidth,
   compositionHeight,
+  opacity,
 }: {
   clip: CompositionClip
   src: string
   zIndex: number
   compositionWidth: number
   compositionHeight: number
+  opacity: number
 }) {
   return (
     <img
@@ -130,7 +143,13 @@ function PreviewImage({
       src={src}
       alt={clip.label}
       className="pointer-events-none"
-      style={layoutStyle(clip, compositionWidth, compositionHeight, zIndex)}
+      style={layoutStyle(
+        clip,
+        compositionWidth,
+        compositionHeight,
+        zIndex,
+        opacity
+      )}
       draggable={false}
     />
   )
@@ -203,6 +222,13 @@ export function CompositionPreview({
   stageClassName,
 }: CompositionPreviewProps) {
   const active = getActiveClipsAtTime(composition, currentTime)
+  const allVisual = useMemo(
+    () =>
+      composition.layers.flatMap((layer) =>
+        layer.clips.filter((c) => c.type === "video" || c.type === "image")
+      ),
+    [composition.layers]
+  )
   const visual = active.filter(
     (clip) => clip.type === "video" || clip.type === "image"
   )
@@ -228,6 +254,7 @@ export function CompositionPreview({
       ) : (
         visual.map((clip) => {
           const src = resolveSrc(clip.path)
+          const opacity = compositionClipOpacity(clip, currentTime, allVisual)
           if (clip.type === "image") {
             return (
               <PreviewImage
@@ -237,6 +264,7 @@ export function CompositionPreview({
                 zIndex={clip.zIndex}
                 compositionWidth={composition.width}
                 compositionHeight={composition.height}
+                opacity={opacity}
               />
             )
           }
@@ -250,6 +278,7 @@ export function CompositionPreview({
               zIndex={clip.zIndex}
               compositionWidth={composition.width}
               compositionHeight={composition.height}
+              opacity={opacity}
             />
           )
         })

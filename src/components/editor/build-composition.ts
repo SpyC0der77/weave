@@ -64,6 +64,9 @@ function toCompositionClip(clip: TimelineClip) {
     in: clip.mediaIn,
     out: clip.mediaIn + clip.duration,
     ...(clip.layout && clip.type !== "audio" ? { layout: clip.layout } : {}),
+    ...(clip.fadeIn && clip.fadeIn > 0 ? { fadeIn: clip.fadeIn } : {}),
+    ...(clip.fadeOut && clip.fadeOut > 0 ? { fadeOut: clip.fadeOut } : {}),
+    ...(clip.transitionOut ? { transitionOut: clip.transitionOut } : {}),
   }
 }
 

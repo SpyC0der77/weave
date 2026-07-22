@@ -5,10 +5,13 @@ export type {
   CompositionDocument,
   CompositionLayer,
   CompositionMediaType,
+  CompositionTransitionOut,
   ResolvedClipLayout,
 } from "./types"
 export {
   compositionClipDuration,
+  compositionClipOpacity,
+  effectiveCompositionFades,
   getActiveClipsAtTime,
   resolveClipLayout,
 } from "./types"

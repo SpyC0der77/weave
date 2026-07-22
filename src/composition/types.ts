@@ -23,6 +23,12 @@ export type CompositionClipLayout = {
   fit?: CompositionClipFit
 }
 
+export type CompositionTransitionOut = {
+  type: "crossfade"
+  duration: number
+  toClipId: string
+}
+
 export type CompositionClip = {
   id: string
   type: CompositionMediaType
@@ -40,6 +46,12 @@ export type CompositionClip = {
   out: number
   /** Optional size/position in the composition viewport */
   layout?: CompositionClipLayout
+  /** Fade in from transparent at clip start (seconds) */
+  fadeIn?: number
+  /** Fade out to transparent at clip end (seconds) */
+  fadeOut?: number
+  /** Crossfade into another clip (same layer); clips should overlap by duration */
+  transitionOut?: CompositionTransitionOut
 }
 
 export type CompositionLayer = {
@@ -86,6 +98,44 @@ export function getActiveClipsAtTime(
 
 export function compositionClipDuration(clip: CompositionClip): number {
   return Math.max(0, clip.end - clip.start)
+}
+
+/** Fade durations including crossfade contribution from linked clips. */
+export function effectiveCompositionFades(
+  clip: CompositionClip,
+  siblings: CompositionClip[]
+): { fadeIn: number; fadeOut: number } {
+  let fadeIn = clip.fadeIn ?? 0
+  let fadeOut = clip.fadeOut ?? 0
+  if (clip.transitionOut) {
+    fadeOut = Math.max(fadeOut, clip.transitionOut.duration)
+  }
+  const incoming = siblings.find((c) => c.transitionOut?.toClipId === clip.id)
+  if (incoming?.transitionOut) {
+    fadeIn = Math.max(fadeIn, incoming.transitionOut.duration)
+  }
+  return { fadeIn, fadeOut }
+}
+
+/** Opacity 0–1 at `currentTime` from fade in/out / crossfade. */
+export function compositionClipOpacity(
+  clip: CompositionClip,
+  currentTime: number,
+  siblings: CompositionClip[]
+): number {
+  const dur = compositionClipDuration(clip)
+  if (dur <= 0) return 0
+  const t = currentTime - clip.start
+  if (t < 0 || t >= dur) return 0
+  const { fadeIn, fadeOut } = effectiveCompositionFades(clip, siblings)
+  let opacity = 1
+  if (fadeIn > 0 && t < fadeIn) {
+    opacity = Math.min(opacity, t / fadeIn)
+  }
+  if (fadeOut > 0 && t > dur - fadeOut) {
+    opacity = Math.min(opacity, (dur - t) / fadeOut)
+  }
+  return Math.min(1, Math.max(0, opacity))
 }
 
 export type ResolvedClipLayout = {

@@ -30,7 +30,13 @@ import {
   defaultTrackIdFor,
 } from "./mock-data"
 import { DEFAULT_RESOLUTION, type ViewportResolution } from "./resolutions"
+import { snapToFrame } from "./timeline-snap"
 import { Timeline } from "./timeline"
+import {
+  applyCrossfade,
+  clearTransitionsInvolving,
+  findTransitionJunction,
+} from "./transitions"
 import type { MediaItem, TimelineClip } from "./types"
 import { VideoPreview } from "./video-preview"
 
@@ -289,10 +295,11 @@ export function Editor() {
         const moving = prev.find((clip) => clip.id === clipId)
         if (!moving) return prev
 
+        const cleared = clearTransitionsInvolving(prev, clipId)
         const placement = {
           trackId: resolveTrackId(moving.type, trackId),
           start: resolveNonOverlappingStart(
-            prev,
+            cleared,
             resolveTrackId(moving.type, trackId),
             moving.duration,
             start,
@@ -300,12 +307,13 @@ export function Editor() {
           ),
         }
 
-        return prev.map((clip) => {
+        return cleared.map((clip) => {
           if (clip.id !== clipId) return clip
           return {
             ...clip,
             start: placement.start,
             trackId: placement.trackId,
+            transitionOut: undefined,
           }
         })
       })
@@ -326,9 +334,15 @@ export function Editor() {
       mediaIn: number
     }) => {
       setClips((prev) =>
-        prev.map((clip) =>
+        clearTransitionsInvolving(prev, clipId).map((clip) =>
           clip.id === clipId
-            ? { ...clip, start, duration: nextDuration, mediaIn }
+            ? {
+                ...clip,
+                start,
+                duration: nextDuration,
+                mediaIn,
+                transitionOut: undefined,
+              }
             : clip
         )
       )
@@ -337,9 +351,78 @@ export function Editor() {
   )
 
   const handleDeleteClip = useCallback((clipId: string) => {
-    setClips((prev) => prev.filter((clip) => clip.id !== clipId))
+    setClips((prev) =>
+      clearTransitionsInvolving(prev, clipId).filter(
+        (clip) => clip.id !== clipId
+      )
+    )
     setSelectedClipId((current) => (current === clipId ? null : current))
   }, [])
+
+  const handleDropTransition = useCallback(
+    ({
+      type,
+      duration: transitionDuration,
+      trackId,
+      time,
+    }: {
+      type: "crossfade"
+      duration: number
+      trackId: string
+      time: number
+    }) => {
+      if (type !== "crossfade") return
+      const threshold = Math.max(0.35, 20 / pixelsPerSecond)
+      const junction = findTransitionJunction(clips, trackId, time, threshold)
+      if (!junction) {
+        toast.error("Drop a crossfade between two adjacent video/image clips")
+        return
+      }
+      const result = applyCrossfade(
+        clips,
+        junction.from.id,
+        junction.to.id,
+        transitionDuration
+      )
+      if (result.error) {
+        toast.error(result.error)
+        return
+      }
+      setClips(result.clips)
+      setSelectedClipId(junction.from.id)
+      toast.success(
+        `Crossfade ${snapToFrame(transitionDuration)}s applied`
+      )
+    },
+    [clips, pixelsPerSecond]
+  )
+
+  const handleSetClipFades = useCallback(
+    ({
+      clipId,
+      fadeIn,
+      fadeOut,
+    }: {
+      clipId: string
+      fadeIn?: number
+      fadeOut?: number
+    }) => {
+      setClips((prev) =>
+        prev.map((clip) => {
+          if (clip.id !== clipId) return clip
+          if (clip.type === "audio") return clip
+          return {
+            ...clip,
+            fadeIn:
+              fadeIn && fadeIn > 0 ? snapToFrame(fadeIn) : undefined,
+            fadeOut:
+              fadeOut && fadeOut > 0 ? snapToFrame(fadeOut) : undefined,
+          }
+        })
+      )
+    },
+    []
+  )
 
   const handleRender = useCallback(async () => {
     if (rendering) return
@@ -436,9 +519,11 @@ export function Editor() {
                 )
               }
               onDropMedia={handleDropMedia}
+              onDropTransition={handleDropTransition}
               onMoveClip={handleMoveClip}
               onTrimClip={handleTrimClip}
               onDeleteClip={handleDeleteClip}
+              onSetClipFades={handleSetClipFades}
               constrainPlacement={constrainPlacement}
             />
           </ResizablePanel>

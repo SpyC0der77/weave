@@ -1,5 +1,7 @@
 import type { CompositionClipLayout } from "@/composition"
 
+import type { ClipTransitionOut } from "./transitions"
+
 export type MediaType = "video" | "audio" | "image"
 
 export type MediaItem = {
@@ -43,6 +45,12 @@ export type TimelineClip = {
   sourceWidth?: number
   /** Intrinsic media height in pixels (video/image); locks layout aspect ratio */
   sourceHeight?: number
+  /** Fade in from transparent at clip start (seconds) */
+  fadeIn?: number
+  /** Fade out to transparent at clip end (seconds) */
+  fadeOut?: number
+  /** Optional crossfade into a later clip on the same track */
+  transitionOut?: ClipTransitionOut
 }
 
 export type TimelineTrack = {

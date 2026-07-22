@@ -10,6 +10,8 @@ import {
 import { Scissors, Trash2, ZoomIn, ZoomOut } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import {
@@ -21,7 +23,13 @@ import { getMediaDragId, MEDIA_DRAG_MIME } from "@/lib/media-library"
 import { cn } from "@/lib/utils"
 
 import { resolveLeftTrim, resolveRightTrim } from "./clip-placement"
-import { snapClipStart, snapToFrame } from "./timeline-snap"
+import { snapClipStart, snapToFrame, FRAME_DURATION } from "./timeline-snap"
+import {
+  DEFAULT_FADE_DURATION,
+  findTransitionJunction,
+  getTransitionDragPayload,
+  isTransitionDrag,
+} from "./transitions"
 import type { TimelineClip, TimelineTrack } from "./types"
 import { formatTimecode } from "./utils"
 
@@ -40,6 +48,12 @@ type TimelineProps = {
     trackId: string
     start: number
   }) => void
+  onDropTransition: (payload: {
+    type: "crossfade"
+    duration: number
+    trackId: string
+    time: number
+  }) => void
   onMoveClip: (payload: {
     clipId: string
     trackId: string
@@ -52,6 +66,11 @@ type TimelineProps = {
     mediaIn: number
   }) => void
   onDeleteClip: (clipId: string) => void
+  onSetClipFades: (payload: {
+    clipId: string
+    fadeIn?: number
+    fadeOut?: number
+  }) => void
   constrainPlacement: (payload: {
     clipId?: string
     trackId: string
@@ -99,17 +118,32 @@ export function Timeline({
   onSelectClip,
   onZoom,
   onDropMedia,
+  onDropTransition,
   onMoveClip,
   onTrimClip,
   onDeleteClip,
+  onSetClipFades,
   constrainPlacement,
 }: TimelineProps) {
   const trackAreaRef = useRef<HTMLDivElement>(null)
   const [dropTargetTrackId, setDropTargetTrackId] = useState<string | null>(
     null
   )
+  const [transitionDropHint, setTransitionDropHint] = useState<{
+    trackId: string
+    time: number
+  } | null>(null)
   const [drag, setDrag] = useState<DragState | null>(null)
   const [preview, setPreview] = useState<ClipPreview | null>(null)
+  const [fadeDuration, setFadeDuration] = useState(DEFAULT_FADE_DURATION)
+
+  const selectedClip = useMemo(
+    () => clips.find((c) => c.id === selectedClipId) ?? null,
+    [clips, selectedClipId]
+  )
+  const canFadeSelected =
+    !!selectedClip &&
+    (selectedClip.type === "video" || selectedClip.type === "image")
 
   const dragRef = useRef(drag)
   const previewRef = useRef(preview)
@@ -119,13 +153,23 @@ export function Timeline({
   const onMoveClipRef = useRef(onMoveClip)
   const onTrimClipRef = useRef(onTrimClip)
 
-  dragRef.current = drag
-  previewRef.current = preview
-  clipsRef.current = clips
-  currentTimeRef.current = currentTime
-  constrainRef.current = constrainPlacement
-  onMoveClipRef.current = onMoveClip
-  onTrimClipRef.current = onTrimClip
+  useEffect(() => {
+    dragRef.current = drag
+    previewRef.current = preview
+    clipsRef.current = clips
+    currentTimeRef.current = currentTime
+    constrainRef.current = constrainPlacement
+    onMoveClipRef.current = onMoveClip
+    onTrimClipRef.current = onTrimClip
+  }, [
+    clips,
+    constrainPlacement,
+    currentTime,
+    drag,
+    onMoveClip,
+    onTrimClip,
+    preview,
+  ])
 
   const timelineWidth = Math.max(duration * pixelsPerSecond, 400)
 
@@ -179,21 +223,41 @@ export function Timeline({
   }
 
   function isMediaDrag(event: DragEvent): boolean {
-    return Array.from(event.dataTransfer.types).some(
-      (type) => type === MEDIA_DRAG_MIME || type === "text/plain"
-    )
+    return Array.from(event.dataTransfer.types).includes(MEDIA_DRAG_MIME)
   }
 
   function handleTrackDragOver(event: DragEvent, trackId: string) {
+    if (isTransitionDrag(event)) {
+      event.preventDefault()
+      event.dataTransfer.dropEffect = "copy"
+      const time = snapToFrame(timeFromClientX(event.clientX))
+      setDropTargetTrackId(trackId)
+      setTransitionDropHint({ trackId, time })
+      return
+    }
     if (!isMediaDrag(event)) return
     event.preventDefault()
     event.dataTransfer.dropEffect = "copy"
     setDropTargetTrackId(trackId)
+    setTransitionDropHint(null)
   }
 
   function handleTrackDrop(event: DragEvent, trackId: string) {
     event.preventDefault()
     setDropTargetTrackId(null)
+    setTransitionDropHint(null)
+
+    const transition = getTransitionDragPayload(event)
+    if (transition) {
+      onDropTransition({
+        type: transition.type,
+        duration: transition.duration,
+        trackId,
+        time: snapToFrame(timeFromClientX(event.clientX)),
+      })
+      return
+    }
+
     const mediaId = getMediaDragId(event)
     if (!mediaId) return
     onDropMedia({
@@ -407,10 +471,74 @@ export function Timeline({
 
   return (
     <div className="flex h-full min-h-0 flex-col border-t border-border bg-background">
-      <div className="flex h-8 shrink-0 items-center gap-1 border-b border-border px-2">
-        <span className="mr-auto text-xs font-medium text-muted-foreground">
+      <div className="flex h-8 shrink-0 items-center gap-1.5 border-b border-border px-2">
+        <span className="text-xs font-medium text-muted-foreground">
           Timeline
         </span>
+        <label
+          className={cn(
+            "ml-2 flex items-center gap-1.5 text-[0.625rem] text-muted-foreground",
+            !canFadeSelected && "opacity-40"
+          )}
+        >
+          <Checkbox
+            checked={canFadeSelected && (selectedClip?.fadeIn ?? 0) > 0}
+            disabled={!canFadeSelected}
+            onCheckedChange={(checked) => {
+              if (!selectedClip || !canFadeSelected) return
+              onSetClipFades({
+                clipId: selectedClip.id,
+                fadeIn: checked ? fadeDuration : 0,
+                fadeOut: selectedClip.fadeOut,
+              })
+            }}
+          />
+          Fade in
+        </label>
+        <label
+          className={cn(
+            "flex items-center gap-1.5 text-[0.625rem] text-muted-foreground",
+            !canFadeSelected && "opacity-40"
+          )}
+        >
+          <Checkbox
+            checked={canFadeSelected && (selectedClip?.fadeOut ?? 0) > 0}
+            disabled={!canFadeSelected}
+            onCheckedChange={(checked) => {
+              if (!selectedClip || !canFadeSelected) return
+              onSetClipFades({
+                clipId: selectedClip.id,
+                fadeIn: selectedClip.fadeIn,
+                fadeOut: checked ? fadeDuration : 0,
+              })
+            }}
+          />
+          Fade out
+        </label>
+        <Input
+          type="number"
+          min={FRAME_DURATION}
+          step={FRAME_DURATION}
+          disabled={!canFadeSelected}
+          value={fadeDuration}
+          title="Fade duration (seconds)"
+          aria-label="Fade duration in seconds"
+          className="h-6 w-14 px-1.5 font-mono text-[0.625rem]"
+          onChange={(e) => {
+            const next = snapToFrame(Number(e.target.value))
+            if (!Number.isFinite(next) || next < FRAME_DURATION) return
+            setFadeDuration(next)
+            if (!selectedClip || !canFadeSelected) return
+            onSetClipFades({
+              clipId: selectedClip.id,
+              fadeIn:
+                (selectedClip.fadeIn ?? 0) > 0 ? next : selectedClip.fadeIn,
+              fadeOut:
+                (selectedClip.fadeOut ?? 0) > 0 ? next : selectedClip.fadeOut,
+            })
+          }}
+        />
+        <span className="mr-auto text-[0.625rem] text-muted-foreground">s</span>
         <Tooltip>
           <TooltipTrigger
             render={
@@ -486,7 +614,10 @@ export function Timeline({
             handleSeekFromPointer(e.clientX)
             onSelectClip(null)
           }}
-          onDragLeave={() => setDropTargetTrackId(null)}
+          onDragLeave={() => {
+            setDropTargetTrackId(null)
+            setTransitionDropHint(null)
+          }}
         >
           <div
             className="sticky top-0 z-20 flex border-b border-border bg-muted/40"
@@ -549,6 +680,15 @@ export function Timeline({
                   {trackClips.map((clip) => {
                     const isActive =
                       drag?.clipId === clip.id || selectedClipId === clip.id
+                    const crossfadeOut =
+                      clip.transitionOut?.type === "crossfade"
+                        ? clip.transitionOut.duration
+                        : 0
+                    const crossfadeIn = displayClips.find(
+                      (c) =>
+                        c.transitionOut?.toClipId === clip.id &&
+                        c.transitionOut.type === "crossfade"
+                    )?.transitionOut?.duration
                     return (
                       <div
                         key={clip.id}
@@ -571,9 +711,64 @@ export function Timeline({
                         }}
                         title={`${clip.name} (${formatTimecode(clip.duration).slice(0, 5)})`}
                       >
+                        {(clip.fadeIn ?? 0) > 0 ? (
+                          <div
+                            className="pointer-events-none absolute inset-y-0 left-0 bg-linear-to-r from-black/45 to-transparent"
+                            style={{
+                              width: Math.min(
+                                100,
+                                ((clip.fadeIn ?? 0) / clip.duration) * 100
+                              ) + "%",
+                            }}
+                          />
+                        ) : null}
+                        {(clip.fadeOut ?? 0) > 0 || crossfadeOut > 0 ? (
+                          <div
+                            className="pointer-events-none absolute inset-y-0 right-0 bg-linear-to-l from-black/45 to-transparent"
+                            style={{
+                              width:
+                                Math.min(
+                                  100,
+                                  (Math.max(clip.fadeOut ?? 0, crossfadeOut) /
+                                    clip.duration) *
+                                    100
+                                ) + "%",
+                            }}
+                          />
+                        ) : null}
+                        {crossfadeOut > 0 ? (
+                          <div
+                            className="pointer-events-none absolute inset-y-0 right-0 z-1 border-r-2 border-dashed border-white/70"
+                            style={{
+                              width:
+                                Math.min(
+                                  100,
+                                  (crossfadeOut / clip.duration) * 100
+                                ) + "%",
+                              background:
+                                "repeating-linear-gradient(-45deg, transparent, transparent 3px, rgba(255,255,255,0.2) 3px, rgba(255,255,255,0.2) 6px)",
+                            }}
+                            title={`Crossfade ${crossfadeOut}s`}
+                          />
+                        ) : null}
+                        {crossfadeIn && crossfadeIn > 0 ? (
+                          <div
+                            className="pointer-events-none absolute inset-y-0 left-0 z-1 border-l-2 border-dashed border-white/70"
+                            style={{
+                              width:
+                                Math.min(
+                                  100,
+                                  (crossfadeIn / clip.duration) * 100
+                                ) + "%",
+                              background:
+                                "repeating-linear-gradient(-45deg, transparent, transparent 3px, rgba(255,255,255,0.2) 3px, rgba(255,255,255,0.2) 6px)",
+                            }}
+                            title={`Crossfade ${crossfadeIn}s`}
+                          />
+                        ) : null}
                         <div
                           className={cn(
-                            "flex h-full items-center overflow-hidden px-2",
+                            "relative z-2 flex h-full items-center overflow-hidden px-2",
                             drag?.kind === "move" && drag.clipId === clip.id
                               ? "cursor-grabbing"
                               : "cursor-grab"
@@ -614,6 +809,26 @@ export function Timeline({
                       </div>
                     )
                   })}
+                  {transitionDropHint?.trackId === track.id
+                    ? (() => {
+                        const junction = findTransitionJunction(
+                          clips,
+                          track.id,
+                          transitionDropHint.time,
+                          Math.max(0.25, 16 / pixelsPerSecond)
+                        )
+                        if (!junction) return null
+                        const fromEnd =
+                          junction.from.start + junction.from.duration
+                        const x = fromEnd * pixelsPerSecond
+                        return (
+                          <div
+                            className="pointer-events-none absolute top-0 bottom-0 z-30 w-0.5 bg-sky-400 shadow-[0_0_0_1px_rgba(0,0,0,0.35)]"
+                            style={{ left: x }}
+                          />
+                        )
+                      })()
+                    : null}
                 </div>
               </div>
             )

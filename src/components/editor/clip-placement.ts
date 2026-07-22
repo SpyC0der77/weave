@@ -1,5 +1,5 @@
 import type { TimelineClip } from "./types"
-
+import { allowedOverlapBetween } from "./transitions"
 import { FRAME_DURATION, snapToFrame } from "./timeline-snap"
 
 export const MIN_CLIP_DURATION = FRAME_DURATION
@@ -13,9 +13,19 @@ function rangesOverlap(
   return aStart < bEnd && bStart < aEnd
 }
 
+function overlapAmount(
+  aStart: number,
+  aEnd: number,
+  bStart: number,
+  bEnd: number
+): number {
+  return Math.max(0, Math.min(aEnd, bEnd) - Math.max(aStart, bStart))
+}
+
 /**
  * Find a start time on a track where a clip of `duration` does not overlap
- * any other clip. Prefers the position closest to `desiredStart`.
+ * any other clip beyond an allowed crossfade overlap. Prefers the position
+ * closest to `desiredStart`.
  */
 export function resolveNonOverlappingStart(
   clips: TimelineClip[],
@@ -27,6 +37,7 @@ export function resolveNonOverlappingStart(
   const others = clips
     .filter((clip) => clip.trackId === trackId && clip.id !== excludeClipId)
     .map((clip) => ({
+      id: clip.id,
       start: clip.start,
       end: clip.start + clip.duration,
     }))
@@ -36,9 +47,14 @@ export function resolveNonOverlappingStart(
 
   const fits = (start: number) => {
     const end = start + duration
-    return !others.some((other) =>
-      rangesOverlap(start, end, other.start, other.end)
-    )
+    return !others.some((other) => {
+      if (!rangesOverlap(start, end, other.start, other.end)) return false
+      const overlap = overlapAmount(start, end, other.start, other.end)
+      const allowed = excludeClipId
+        ? allowedOverlapBetween(clips, excludeClipId, other.id)
+        : 0
+      return overlap > allowed + 1e-6
+    })
   }
 
   if (fits(desired)) return desired
@@ -47,6 +63,13 @@ export function resolveNonOverlappingStart(
   for (const other of others) {
     candidates.add(snapToFrame(other.end))
     candidates.add(snapToFrame(Math.max(0, other.start - duration)))
+    if (excludeClipId) {
+      const allowed = allowedOverlapBetween(clips, excludeClipId, other.id)
+      if (allowed > 0) {
+        candidates.add(snapToFrame(Math.max(0, other.end - allowed)))
+        candidates.add(snapToFrame(Math.max(0, other.start + allowed - duration)))
+      }
+    }
   }
 
   let best: number | null = null
@@ -88,7 +111,8 @@ export function resolveLeftTrim(
   const mediaOut = clip.mediaIn + clip.duration
   const { prev } = neighborsOnTrack(clips, clip)
 
-  const minStart = prev ? prev.start + prev.duration : 0
+  const allowed = prev ? allowedOverlapBetween(clips, clip.id, prev.id) : 0
+  const minStart = prev ? prev.start + prev.duration - allowed : 0
   const maxStart = timelineOut - MIN_CLIP_DURATION
 
   // Limited by available media to the left (mediaIn >= 0)
@@ -113,7 +137,10 @@ export function resolveRightTrim(
   desiredEnd: number
 ): Pick<TimelineClip, "duration"> {
   const { next } = neighborsOnTrack(clips, clip)
-  const maxByNeighbor = next ? next.start : Number.POSITIVE_INFINITY
+  const allowed = next ? allowedOverlapBetween(clips, clip.id, next.id) : 0
+  const maxByNeighbor = next
+    ? next.start + allowed
+    : Number.POSITIVE_INFINITY
   const maxByMedia = clip.start + (clip.sourceDuration - clip.mediaIn)
   const minEnd = clip.start + MIN_CLIP_DURATION
 
