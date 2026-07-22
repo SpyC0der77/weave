@@ -21,6 +21,7 @@ export {
   incomingTransitionFor,
   previewStackZIndex,
   resolveClipLayout,
+  resolveClipVolume,
 } from "./types"
 export {
   CLIP_EQ_LIMITS,

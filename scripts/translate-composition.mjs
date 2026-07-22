@@ -232,8 +232,8 @@ function effectiveFades(clip, siblings) {
  * don't stack during crossfade / wipe / iris overlaps.
  */
 function effectiveAudioFades(clip, siblings) {
-  let fadeIn = Number(clip.fadeIn) > 0 ? Number(clip.fadeIn) : 0
-  let fadeOut = Number(clip.fadeOut) > 0 ? Number(clip.fadeOut) : 0
+  let fadeIn = Number(clip.audioFadeIn) > 0 ? Number(clip.audioFadeIn) : 0
+  let fadeOut = Number(clip.audioFadeOut) > 0 ? Number(clip.audioFadeOut) : 0
   const incoming = siblings.find((c) => c.transitionOut?.toClipId === clip.id)
   if (incoming?.transitionOut?.duration > 0) {
     fadeIn = Math.max(fadeIn, Number(incoming.transitionOut.duration))
@@ -242,6 +242,12 @@ function effectiveAudioFades(clip, siblings) {
     fadeOut = Math.max(fadeOut, Number(clip.transitionOut.duration))
   }
   return { fadeIn, fadeOut }
+}
+
+function resolveClipVolume(clip) {
+  const v = Number(clip.volume)
+  if (!Number.isFinite(v)) return 1
+  return Math.min(1, Math.max(0, v))
 }
 
 /** Clip-local alpha fades (before setpts places the clip on the timeline). */
@@ -303,14 +309,19 @@ function pushPreparedAudio({
   clipStart,
   fadeIn,
   fadeOut,
+  volume = 1,
 }) {
   const delayMs = Math.max(0, Math.round(clipStart * 1000))
   const afadeFilter = buildAudioFadeFilter(clipDur, fadeIn, fadeOut)
+  const vol = Math.min(1, Math.max(0, Number(volume) || 0))
+  const volumeFilter =
+    Math.abs(vol - 1) > 0.0005 ? `volume=${ffFloat(vol)}` : ""
   const label = `ac${preparedAudioLabels.length}`
   filterParts.push(
     `[${inputIndex}:a]` +
       `aformat=sample_rates=${SAMPLE_RATE}:channel_layouts=stereo,` +
       `asetpts=PTS-STARTPTS` +
+      (volumeFilter ? `,${volumeFilter}` : "") +
       (afadeFilter ? `,${afadeFilter}` : "") +
       `,adelay=${delayMs}|${delayMs}` +
       `[${label}]`
@@ -542,6 +553,7 @@ function buildSinglePassJob(doc, mediaRoot, outPath) {
         clipStart: clip.start,
         fadeIn: audioFades.fadeIn,
         fadeOut: audioFades.fadeOut,
+        volume: resolveClipVolume(clip),
       })
     }
   }
@@ -583,6 +595,7 @@ function buildSinglePassJob(doc, mediaRoot, outPath) {
       clipStart: clip.start,
       fadeIn: audioFades.fadeIn,
       fadeOut: audioFades.fadeOut,
+      volume: resolveClipVolume(clip),
     })
   }
 

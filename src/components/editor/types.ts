@@ -49,10 +49,16 @@ export type TimelineClip = {
   sourceWidth?: number
   /** Intrinsic media height in pixels (video/image); locks layout aspect ratio */
   sourceHeight?: number
-  /** Fade in from transparent at clip start (seconds) */
+  /** Visual fade in from transparent at clip start (seconds) */
   fadeIn?: number
-  /** Fade out to transparent at clip end (seconds) */
+  /** Visual fade out to transparent at clip end (seconds) */
   fadeOut?: number
+  /** Per-clip audio gain (0–1). Default 1 when omitted. */
+  volume?: number
+  /** Audio fade in at clip start (seconds) */
+  audioFadeIn?: number
+  /** Audio fade out at clip end (seconds) */
+  audioFadeOut?: number
   /** Optional crossfade into a later clip on the same track */
   transitionOut?: ClipTransitionOut
   /** Optional shape mask (e.g. circle PiP) */

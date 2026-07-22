@@ -96,6 +96,17 @@ function toCompositionClip(clip: TimelineClip) {
     ...(clip.layout && clip.type !== "audio" ? { layout: clip.layout } : {}),
     ...(clip.fadeIn && clip.fadeIn > 0 ? { fadeIn: clip.fadeIn } : {}),
     ...(clip.fadeOut && clip.fadeOut > 0 ? { fadeOut: clip.fadeOut } : {}),
+    ...(typeof clip.volume === "number" &&
+    Number.isFinite(clip.volume) &&
+    Math.abs(clip.volume - 1) > 0.0005
+      ? { volume: Math.min(1, Math.max(0, clip.volume)) }
+      : {}),
+    ...(clip.audioFadeIn && clip.audioFadeIn > 0
+      ? { audioFadeIn: clip.audioFadeIn }
+      : {}),
+    ...(clip.audioFadeOut && clip.audioFadeOut > 0
+      ? { audioFadeOut: clip.audioFadeOut }
+      : {}),
     ...(clip.transitionOut ? { transitionOut: clip.transitionOut } : {}),
     ...(clip.mask ? { mask: clip.mask } : {}),
     ...(() => {
@@ -371,6 +382,19 @@ export function timelineFromComposition(
       }
       if (clip.fadeIn && clip.fadeIn > 0) timelineClip.fadeIn = clip.fadeIn
       if (clip.fadeOut && clip.fadeOut > 0) timelineClip.fadeOut = clip.fadeOut
+      if (
+        typeof clip.volume === "number" &&
+        Number.isFinite(clip.volume) &&
+        Math.abs(clip.volume - 1) > 0.0005
+      ) {
+        timelineClip.volume = Math.min(1, Math.max(0, clip.volume))
+      }
+      if (clip.audioFadeIn && clip.audioFadeIn > 0) {
+        timelineClip.audioFadeIn = clip.audioFadeIn
+      }
+      if (clip.audioFadeOut && clip.audioFadeOut > 0) {
+        timelineClip.audioFadeOut = clip.audioFadeOut
+      }
       if (clip.mask) timelineClip.mask = { ...clip.mask }
       const eq = compactClipEq(clip.eq)
       if (eq) timelineClip.eq = eq

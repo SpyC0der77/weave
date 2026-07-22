@@ -57,16 +57,29 @@ export type CompositionClip = {
   out: number
   /** Optional size/position in the composition viewport */
   layout?: CompositionClipLayout
-  /** Fade in from transparent at clip start (seconds) */
+  /** Visual fade in from transparent at clip start (seconds) */
   fadeIn?: number
-  /** Fade out to transparent at clip end (seconds) */
+  /** Visual fade out to transparent at clip end (seconds) */
   fadeOut?: number
+  /** Per-clip audio gain (0–1). Default 1 when omitted. */
+  volume?: number
+  /** Audio fade in at clip start (seconds) */
+  audioFadeIn?: number
+  /** Audio fade out at clip end (seconds) */
+  audioFadeOut?: number
   /** Crossfade into another clip (same layer); clips should overlap by duration */
   transitionOut?: CompositionTransitionOut
   /** Optional shape mask (e.g. circle PiP) */
   mask?: CompositionClipMask
   /** Optional color equalizer (contrast / brightness / saturation / gamma) */
   eq?: CompositionClipEq
+}
+
+/** Resolve per-clip volume to 0–1 (default 1). */
+export function resolveClipVolume(clip: Pick<CompositionClip, "volume">): number {
+  const v = clip.volume
+  if (typeof v !== "number" || !Number.isFinite(v)) return 1
+  return Math.min(1, Math.max(0, v))
 }
 
 export type CompositionLayer = {
@@ -148,15 +161,16 @@ export function effectiveCompositionFades(
 }
 
 /**
- * Audio fade durations. Unlike visual crossfade (incoming alpha only), audio
- * fades both sides of any overlapping transition so levels don't stack.
+ * Audio fade durations from `audioFadeIn` / `audioFadeOut`. Unlike visual
+ * crossfade (incoming alpha only), audio fades both sides of any overlapping
+ * transition so levels don't stack.
  */
 export function effectiveAudioFades(
   clip: CompositionClip,
   siblings: CompositionClip[]
 ): { fadeIn: number; fadeOut: number } {
-  let fadeIn = clip.fadeIn ?? 0
-  let fadeOut = clip.fadeOut ?? 0
+  let fadeIn = clip.audioFadeIn ?? 0
+  let fadeOut = clip.audioFadeOut ?? 0
   const incoming = siblings.find((c) => c.transitionOut?.toClipId === clip.id)
   if (incoming?.transitionOut && incoming.transitionOut.duration > 0) {
     fadeIn = Math.max(fadeIn, incoming.transitionOut.duration)
@@ -167,7 +181,10 @@ export function effectiveAudioFades(
   return { fadeIn, fadeOut }
 }
 
-/** Linear gain 0–1 at `currentTime` from audio fades / transition overlaps. */
+/**
+ * Linear gain 0–1 at `currentTime` from per-clip volume, audio fades, and
+ * transition overlaps.
+ */
 export function compositionClipAudioGain(
   clip: CompositionClip,
   currentTime: number,
@@ -178,12 +195,12 @@ export function compositionClipAudioGain(
   const t = currentTime - clip.start
   if (t < 0 || t >= dur) return 0
   const { fadeIn, fadeOut } = effectiveAudioFades(clip, siblings)
-  let gain = 1
+  let gain = resolveClipVolume(clip)
   if (fadeIn > 0 && t < fadeIn) {
-    gain = Math.min(gain, t / fadeIn)
+    gain *= t / fadeIn
   }
   if (fadeOut > 0 && t > dur - fadeOut) {
-    gain = Math.min(gain, (dur - t) / fadeOut)
+    gain *= (dur - t) / fadeOut
   }
   return Math.min(1, Math.max(0, gain))
 }

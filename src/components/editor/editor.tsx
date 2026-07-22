@@ -653,6 +653,50 @@ export function Editor() {
     []
   )
 
+  const handleSetClipAudioFades = useCallback(
+    ({
+      clipId,
+      fadeIn,
+      fadeOut,
+    }: {
+      clipId: string
+      fadeIn?: number
+      fadeOut?: number
+    }) => {
+      setClips((prev) =>
+        prev.map((clip) => {
+          if (clip.id !== clipId) return clip
+          if (clip.type === "image") return clip
+          return {
+            ...clip,
+            audioFadeIn:
+              fadeIn && fadeIn > 0 ? snapToFrame(fadeIn) : undefined,
+            audioFadeOut:
+              fadeOut && fadeOut > 0 ? snapToFrame(fadeOut) : undefined,
+          }
+        })
+      )
+    },
+    []
+  )
+
+  const handleSetClipVolume = useCallback(
+    ({ clipId, volume }: { clipId: string; volume: number }) => {
+      setClips((prev) =>
+        prev.map((clip) => {
+          if (clip.id !== clipId) return clip
+          if (clip.type === "image") return clip
+          const next = Math.min(1, Math.max(0, volume))
+          return {
+            ...clip,
+            volume: Math.abs(next - 1) > 0.0005 ? next : undefined,
+          }
+        })
+      )
+    },
+    []
+  )
+
   const handleRender = useCallback(async () => {
     if (rendering) return
     if (clips.length === 0) {
@@ -796,6 +840,8 @@ export function Editor() {
                   onMaskChange={handleMaskRadioChange}
                   onEqChange={handleEqChange}
                   onSetClipFades={handleSetClipFades}
+                  onSetClipAudioFades={handleSetClipAudioFades}
+                  onSetClipVolume={handleSetClipVolume}
                   onTransitionDurationChange={(fromClipId, duration) =>
                     handleUpdateTransitionDuration({ fromClipId, duration })
                   }

@@ -5,6 +5,7 @@ import {
   CLIP_EQ_LIMITS,
   isDefaultClipEq,
   resolveClipEq,
+  resolveClipVolume,
   type CompositionClipEq,
 } from "@/composition"
 import { Button } from "@/components/ui/button"
@@ -19,6 +20,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { cn } from "@/lib/utils"
 
 import { CIRCLE_MASK, NONE_MASK, type MaskType } from "./masks"
@@ -45,16 +47,20 @@ export type SelectedTransition = {
   toName: string
 }
 
+type FadeChangePayload = {
+  clipId: string
+  fadeIn?: number
+  fadeOut?: number
+}
+
 type EffectsPanelProps = {
   clip: TimelineClip | null
   transition: SelectedTransition | null
   onMaskChange: (maskType: MaskType) => void
   onEqChange: (eq: CompositionClipEq | undefined) => void
-  onSetClipFades: (payload: {
-    clipId: string
-    fadeIn?: number
-    fadeOut?: number
-  }) => void
+  onSetClipFades: (payload: FadeChangePayload) => void
+  onSetClipAudioFades: (payload: FadeChangePayload) => void
+  onSetClipVolume: (payload: { clipId: string; volume: number }) => void
   onTransitionDurationChange: (fromClipId: string, duration: number) => void
   onTransitionDirectionChange: (
     fromClipId: string,
@@ -329,73 +335,71 @@ function FadeRow({
 }
 
 function ClipFadeControls({
-  clip,
-  onSetClipFades,
+  clipId,
+  idPrefix,
+  fadeIn,
+  fadeOut,
+  onChange,
 }: {
-  clip: TimelineClip
-  onSetClipFades: (payload: {
-    clipId: string
-    fadeIn?: number
-    fadeOut?: number
-  }) => void
+  clipId: string
+  idPrefix: string
+  fadeIn?: number
+  fadeOut?: number
+  onChange: (payload: FadeChangePayload) => void
 }) {
-  const fadeInEnabled = (clip.fadeIn ?? 0) > 0
-  const fadeOutEnabled = (clip.fadeOut ?? 0) > 0
+  const fadeInEnabled = (fadeIn ?? 0) > 0
+  const fadeOutEnabled = (fadeOut ?? 0) > 0
   const [fadeInDuration, setFadeInDuration] = useState(() =>
     fadeInEnabled
-      ? Math.min(MAX_FADE_DURATION, clip.fadeIn!)
+      ? Math.min(MAX_FADE_DURATION, fadeIn!)
       : DEFAULT_FADE_DURATION
   )
   const [fadeOutDuration, setFadeOutDuration] = useState(() =>
     fadeOutEnabled
-      ? Math.min(MAX_FADE_DURATION, clip.fadeOut!)
+      ? Math.min(MAX_FADE_DURATION, fadeOut!)
       : DEFAULT_FADE_DURATION
   )
 
   return (
     <div className="grid gap-2">
       <FadeRow
-        id="fade-in"
+        id={`${idPrefix}-fade-in`}
         label="Fade in"
         enabled={fadeInEnabled}
         duration={
           fadeInEnabled
-            ? Math.min(MAX_FADE_DURATION, clip.fadeIn!)
+            ? Math.min(MAX_FADE_DURATION, fadeIn!)
             : fadeInDuration
         }
         onEnabledChange={(enabled) => {
-          onSetClipFades({
-            clipId: clip.id,
+          onChange({
+            clipId,
             fadeIn: enabled
               ? Math.min(MAX_FADE_DURATION, fadeInDuration)
               : 0,
-            fadeOut: clip.fadeOut,
+            fadeOut,
           })
         }}
         onDurationChange={(duration) => {
           const next = Math.min(MAX_FADE_DURATION, duration)
           setFadeInDuration(next)
           if (!fadeInEnabled) return
-          onSetClipFades({
-            clipId: clip.id,
-            fadeIn: next,
-            fadeOut: clip.fadeOut,
-          })
+          onChange({ clipId, fadeIn: next, fadeOut })
         }}
       />
       <FadeRow
-        id="fade-out"
+        id={`${idPrefix}-fade-out`}
         label="Fade out"
         enabled={fadeOutEnabled}
         duration={
           fadeOutEnabled
-            ? Math.min(MAX_FADE_DURATION, clip.fadeOut!)
+            ? Math.min(MAX_FADE_DURATION, fadeOut!)
             : fadeOutDuration
         }
         onEnabledChange={(enabled) => {
-          onSetClipFades({
-            clipId: clip.id,
-            fadeIn: clip.fadeIn,
+          onChange({
+            clipId,
+            fadeIn,
             fadeOut: enabled
               ? Math.min(MAX_FADE_DURATION, fadeOutDuration)
               : 0,
@@ -405,44 +409,68 @@ function ClipFadeControls({
           const next = Math.min(MAX_FADE_DURATION, duration)
           setFadeOutDuration(next)
           if (!fadeOutEnabled) return
-          onSetClipFades({
-            clipId: clip.id,
-            fadeIn: clip.fadeIn,
-            fadeOut: next,
-          })
+          onChange({ clipId, fadeIn, fadeOut: next })
         }}
       />
     </div>
   )
 }
 
-function ClipEffects({
+function ClipAudioControls({
+  clip,
+  onSetClipAudioFades,
+  onSetClipVolume,
+}: {
+  clip: TimelineClip
+  onSetClipAudioFades: (payload: FadeChangePayload) => void
+  onSetClipVolume: (payload: { clipId: string; volume: number }) => void
+}) {
+  const volume = resolveClipVolume(clip)
+
+  return (
+    <div className="space-y-5">
+      <EffectsSection title="Volume" contentClassName="space-y-2">
+        <EqSliderRow
+          label="Level"
+          value={volume}
+          min={0}
+          max={1}
+          step={0.01}
+          onChange={(next) =>
+            onSetClipVolume({
+              clipId: clip.id,
+              volume: Math.min(1, Math.max(0, next)),
+            })
+          }
+          format={(n) => `${Math.round(n * 100)}%`}
+        />
+      </EffectsSection>
+
+      <EffectsSection title="Fade" contentClassName="space-y-2">
+        <ClipFadeControls
+          key={`${clip.id}-audio-fade`}
+          clipId={clip.id}
+          idPrefix="audio"
+          fadeIn={clip.audioFadeIn}
+          fadeOut={clip.audioFadeOut}
+          onChange={onSetClipAudioFades}
+        />
+      </EffectsSection>
+    </div>
+  )
+}
+
+function ClipVideoControls({
   clip,
   onMaskChange,
   onEqChange,
   onSetClipFades,
 }: {
-  clip: TimelineClip | null
+  clip: TimelineClip
   onMaskChange: (maskType: MaskType) => void
   onEqChange: (eq: CompositionClipEq | undefined) => void
-  onSetClipFades: (payload: {
-    clipId: string
-    fadeIn?: number
-    fadeOut?: number
-  }) => void
+  onSetClipFades: (payload: FadeChangePayload) => void
 }) {
-  const canEdit = clip != null && clip.type !== "audio"
-
-  if (!canEdit) {
-    return (
-      <p className="text-[0.6875rem] text-muted-foreground">
-        {clip?.type === "audio"
-          ? "Effects apply to video and image clips only."
-          : "Select a video or image clip to edit effects."}
-      </p>
-    )
-  }
-
   const maskValue: MaskType =
     clip.mask?.type === "circle" ? "circle" : "none"
   const eq = resolveClipEq(clip.eq)
@@ -466,9 +494,12 @@ function ClipEffects({
     <div className="space-y-5">
       <EffectsSection title="Fade" contentClassName="space-y-2">
         <ClipFadeControls
-          key={clip.id}
-          clip={clip}
-          onSetClipFades={onSetClipFades}
+          key={`${clip.id}-visual-fade`}
+          clipId={clip.id}
+          idPrefix="visual"
+          fadeIn={clip.fadeIn}
+          fadeOut={clip.fadeOut}
+          onChange={onSetClipFades}
         />
       </EffectsSection>
 
@@ -547,12 +578,87 @@ function ClipEffects({
   )
 }
 
+function ClipEffects({
+  clip,
+  onMaskChange,
+  onEqChange,
+  onSetClipFades,
+  onSetClipAudioFades,
+  onSetClipVolume,
+}: {
+  clip: TimelineClip | null
+  onMaskChange: (maskType: MaskType) => void
+  onEqChange: (eq: CompositionClipEq | undefined) => void
+  onSetClipFades: (payload: FadeChangePayload) => void
+  onSetClipAudioFades: (payload: FadeChangePayload) => void
+  onSetClipVolume: (payload: { clipId: string; volume: number }) => void
+}) {
+  if (!clip) {
+    return (
+      <p className="text-[0.6875rem] text-muted-foreground">
+        Select a clip or transition to edit effects.
+      </p>
+    )
+  }
+
+  if (clip.type === "audio") {
+    return (
+      <ClipAudioControls
+        clip={clip}
+        onSetClipAudioFades={onSetClipAudioFades}
+        onSetClipVolume={onSetClipVolume}
+      />
+    )
+  }
+
+  if (clip.type === "image") {
+    return (
+      <ClipVideoControls
+        clip={clip}
+        onMaskChange={onMaskChange}
+        onEqChange={onEqChange}
+        onSetClipFades={onSetClipFades}
+      />
+    )
+  }
+
+  return (
+    <Tabs defaultValue="video" className="gap-3">
+      <TabsList className="h-7 w-full">
+        <TabsTrigger value="video" className="flex-1 px-2.5 text-xs">
+          Video
+        </TabsTrigger>
+        <TabsTrigger value="audio" className="flex-1 px-2.5 text-xs">
+          Audio
+        </TabsTrigger>
+      </TabsList>
+      <TabsContent value="video" className="mt-0">
+        <ClipVideoControls
+          clip={clip}
+          onMaskChange={onMaskChange}
+          onEqChange={onEqChange}
+          onSetClipFades={onSetClipFades}
+        />
+      </TabsContent>
+      <TabsContent value="audio" className="mt-0">
+        <ClipAudioControls
+          clip={clip}
+          onSetClipAudioFades={onSetClipAudioFades}
+          onSetClipVolume={onSetClipVolume}
+        />
+      </TabsContent>
+    </Tabs>
+  )
+}
+
 export function EffectsPanel({
   clip,
   transition,
   onMaskChange,
   onEqChange,
   onSetClipFades,
+  onSetClipAudioFades,
+  onSetClipVolume,
   onTransitionDurationChange,
   onTransitionDirectionChange,
   onRemoveTransition,
@@ -589,6 +695,8 @@ export function EffectsPanel({
               onMaskChange={onMaskChange}
               onEqChange={onEqChange}
               onSetClipFades={onSetClipFades}
+              onSetClipAudioFades={onSetClipAudioFades}
+              onSetClipVolume={onSetClipVolume}
             />
           )}
         </div>
