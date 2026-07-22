@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { Blend, Film, Image, Music2, Search, Upload } from "lucide-react"
+import { Film, Image, Music2, Search, Upload } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -9,9 +9,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { setMediaDragData } from "@/lib/media-library"
 import { cn } from "@/lib/utils"
 
+import { TransitionThumb } from "./transition-thumb"
 import {
-  CROSSFADE_TRANSITION,
   setTransitionDragData,
+  TRANSITION_GALLERY,
 } from "./transitions"
 import type { MediaItem, MediaType } from "./types"
 import { formatDuration } from "./utils"
@@ -167,32 +168,29 @@ function TransitionsLibrary() {
     <ScrollArea className="min-h-0 flex-1">
       <div className="space-y-2 p-3">
         <p className="text-[0.625rem] text-muted-foreground">
-          Drag a crossfade onto a clip junction, or drag one clip so it overlaps
-          another on the same track. Click the overlap to edit duration.
+          Drag a transition onto a clip junction, or overlap two clips on the
+          same track (creates a crossfade). Click the overlap to edit.
         </p>
-        <button
-          type="button"
-          draggable
-          onDragStart={(e) =>
-            setTransitionDragData(e, {
-              type: CROSSFADE_TRANSITION.type,
-              duration: CROSSFADE_TRANSITION.duration,
-            })
-          }
-          className="flex w-full cursor-grab items-center gap-3 rounded-lg border border-sidebar-border bg-sidebar-accent/40 p-2.5 text-left transition-colors outline-none active:cursor-grabbing hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring"
-        >
-          <div className="flex size-12 shrink-0 items-center justify-center rounded-md bg-[linear-gradient(135deg,oklch(0.55_0.1_320)_0%,oklch(0.55_0.1_320)_45%,oklch(0.55_0.12_250)_55%,oklch(0.55_0.12_250)_100%)]">
-            <Blend className="size-5 text-white drop-shadow" />
-          </div>
-          <div className="min-w-0">
-            <p className="text-[0.6875rem] font-medium leading-tight">
-              {CROSSFADE_TRANSITION.label}
+        {TRANSITION_GALLERY.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            draggable
+            onDragStart={(e) =>
+              setTransitionDragData(e, {
+                type: item.type,
+                duration: item.duration,
+                ...(item.direction ? { direction: item.direction } : {}),
+              })
+            }
+            className="flex w-full cursor-grab items-center gap-3 rounded-lg border border-sidebar-border bg-sidebar-accent/40 p-2.5 text-left transition-colors outline-none active:cursor-grabbing hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+          >
+            <TransitionThumb type={item.type} />
+            <p className="min-w-0 text-[0.6875rem] font-medium leading-tight">
+              {item.label}
             </p>
-            <p className="text-[0.625rem] text-muted-foreground">
-              {CROSSFADE_TRANSITION.description}
-            </p>
-          </div>
-        </button>
+          </button>
+        ))}
       </div>
     </ScrollArea>
   )

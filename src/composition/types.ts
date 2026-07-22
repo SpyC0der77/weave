@@ -28,9 +28,11 @@ export type CompositionClipLayout = {
 }
 
 export type CompositionTransitionOut = {
-  type: "crossfade"
+  type: "crossfade" | "wipe" | "smoothwipe" | "iris" | "radial"
   duration: number
   toClipId: string
+  /** Wipe / smoothwipe direction */
+  direction?: "left" | "right" | "up" | "down"
 }
 
 /** Optional alpha mask applied inside the clip layout box. */
@@ -131,19 +133,27 @@ export function compositionClipDuration(clip: CompositionClip): number {
   return Math.max(0, clip.end - clip.start)
 }
 
-/** Fade durations including crossfade (incoming fade-in only). */
+/** Fade durations. Crossfade boosts incoming fade-in; spatial transitions do not. */
 export function effectiveCompositionFades(
   clip: CompositionClip,
   siblings: CompositionClip[]
 ): { fadeIn: number; fadeOut: number } {
   let fadeIn = clip.fadeIn ?? 0
   const fadeOut = clip.fadeOut ?? 0
-  // Keep the outgoing clip opaque; only the incoming fades in over it.
   const incoming = siblings.find((c) => c.transitionOut?.toClipId === clip.id)
-  if (incoming?.transitionOut) {
+  if (incoming?.transitionOut?.type === "crossfade") {
     fadeIn = Math.max(fadeIn, incoming.transitionOut.duration)
   }
   return { fadeIn, fadeOut }
+}
+
+/** Transition that reveals this clip (incoming side). */
+export function incomingTransitionFor(
+  clip: CompositionClip,
+  siblings: CompositionClip[]
+): CompositionTransitionOut | null {
+  const from = siblings.find((c) => c.transitionOut?.toClipId === clip.id)
+  return from?.transitionOut ?? null
 }
 
 /** Opacity 0–1 at `currentTime` from fade in/out / crossfade. */
@@ -165,6 +175,50 @@ export function compositionClipOpacity(
     opacity = Math.min(opacity, (dur - t) / fadeOut)
   }
   return Math.min(1, Math.max(0, opacity))
+}
+
+/**
+ * CSS mask for wipe / smoothwipe / iris on the incoming clip during the
+ * overlap. Empty after the transition window (fully revealed).
+ */
+export function compositionClipRevealMask(
+  clip: CompositionClip,
+  currentTime: number,
+  siblings: CompositionClip[]
+): { maskImage: string; WebkitMaskImage: string } | null {
+  const transition = incomingTransitionFor(clip, siblings)
+  if (!transition || transition.type === "crossfade") return null
+
+  const t = currentTime - clip.start
+  if (t < 0) return null
+  if (t >= transition.duration) return null
+
+  const p = Math.min(1, Math.max(0, t / transition.duration))
+  const soft = 0.08
+  let maskImage: string
+
+  if (transition.type === "iris" || transition.type === "radial") {
+    // Hard edge; farthest-corner so p=1 reaches the box corners (full frame).
+    const r = p * 100
+    maskImage = `radial-gradient(circle farthest-corner at 50% 50%, #000 ${r}%, transparent ${r}%)`
+  } else {
+    const dir = transition.direction ?? "left"
+    const hard = transition.type === "wipe"
+    const edge = p * 100
+    const a = hard ? edge : Math.max(0, edge - soft * 100)
+    const b = hard ? edge : Math.min(100, edge + soft * 100)
+    if (dir === "left") {
+      maskImage = `linear-gradient(to right, #000 ${a}%, transparent ${b}%)`
+    } else if (dir === "right") {
+      maskImage = `linear-gradient(to left, #000 ${a}%, transparent ${b}%)`
+    } else if (dir === "up") {
+      maskImage = `linear-gradient(to bottom, #000 ${a}%, transparent ${b}%)`
+    } else {
+      maskImage = `linear-gradient(to top, #000 ${a}%, transparent ${b}%)`
+    }
+  }
+
+  return { maskImage, WebkitMaskImage: maskImage }
 }
 
 export type ResolvedClipLayout = {

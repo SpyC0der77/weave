@@ -23,7 +23,7 @@ import { getMediaDragId, MEDIA_DRAG_MIME } from "@/lib/media-library"
 import { cn } from "@/lib/utils"
 
 import { resolveLeftTrim, resolveRightTrim } from "./clip-placement"
-import { CrossfadeOverlapControl } from "./crossfade-overlap-control"
+import { TransitionOverlapControl } from "./crossfade-overlap-control"
 import { snapClipStart, snapToFrame, FRAME_DURATION } from "./timeline-snap"
 import {
   DEFAULT_FADE_DURATION,
@@ -40,9 +40,11 @@ type TimelineProps = {
   duration: number
   currentTime: number
   selectedClipId: string | null
+  selectedTransitionId: string | null
   pixelsPerSecond: number
   onSeek: (time: number) => void
   onSelectClip: (id: string | null) => void
+  onSelectTransition: (fromClipId: string | null) => void
   onZoom: (delta: number) => void
   onDropMedia: (payload: {
     mediaId: string
@@ -50,14 +52,11 @@ type TimelineProps = {
     start: number
   }) => void
   onDropTransition: (payload: {
-    type: "crossfade"
+    type: import("./transitions").TransitionType
     duration: number
+    direction?: import("./transitions").WipeDirection
     trackId: string
     time: number
-  }) => void
-  onUpdateTransitionDuration: (payload: {
-    fromClipId: string
-    duration: number
   }) => void
   onRemoveTransition: (fromClipId: string) => void
   onMoveClip: (payload: {
@@ -119,13 +118,14 @@ export function Timeline({
   duration,
   currentTime,
   selectedClipId,
+  selectedTransitionId,
   pixelsPerSecond,
   onSeek,
   onSelectClip,
+  onSelectTransition,
   onZoom,
   onDropMedia,
   onDropTransition,
-  onUpdateTransitionDuration,
   onRemoveTransition,
   onMoveClip,
   onTrimClip,
@@ -260,6 +260,7 @@ export function Timeline({
       onDropTransition({
         type: transition.type,
         duration: transition.duration,
+        direction: transition.direction,
         trackId,
         time: snapToFrame(timeFromClientX(event.clientX)),
       })
@@ -282,6 +283,7 @@ export function Timeline({
     event.stopPropagation()
     event.preventDefault()
     onSelectClip(clip.id)
+    onSelectTransition(null)
 
     const el = trackAreaRef.current
     if (!el) return
@@ -312,6 +314,7 @@ export function Timeline({
     event.stopPropagation()
     event.preventDefault()
     onSelectClip(clip.id)
+    onSelectTransition(null)
     setDrag({
       kind: edge,
       clipId: clip.id,
@@ -466,24 +469,33 @@ export function Timeline({
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (!selectedClipId) return
-      if (event.key === "Delete" || event.key === "Backspace") {
-        const target = event.target as HTMLElement | null
-        if (
-          target &&
-          (target.tagName === "INPUT" ||
-            target.tagName === "TEXTAREA" ||
-            target.isContentEditable)
-        ) {
-          return
-        }
-        event.preventDefault()
-        onDeleteClip(selectedClipId)
+      if (event.key !== "Delete" && event.key !== "Backspace") return
+      const target = event.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return
       }
+      if (selectedTransitionId) {
+        event.preventDefault()
+        onRemoveTransition(selectedTransitionId)
+        return
+      }
+      if (!selectedClipId) return
+      event.preventDefault()
+      onDeleteClip(selectedClipId)
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [onDeleteClip, selectedClipId])
+  }, [
+    onDeleteClip,
+    onRemoveTransition,
+    selectedClipId,
+    selectedTransitionId,
+  ])
 
   return (
     <div className="flex h-full min-h-0 flex-col border-t border-border bg-background">
@@ -561,9 +573,13 @@ export function Timeline({
               <Button
                 variant="ghost"
                 size="icon-xs"
-                aria-label="Delete selected clip"
-                disabled={!selectedClipId}
+                aria-label="Delete selected"
+                disabled={!selectedClipId && !selectedTransitionId}
                 onClick={() => {
+                  if (selectedTransitionId) {
+                    onRemoveTransition(selectedTransitionId)
+                    return
+                  }
                   if (selectedClipId) onDeleteClip(selectedClipId)
                 }}
               />
@@ -627,8 +643,10 @@ export function Timeline({
           onPointerDown={(e) => {
             if (drag) return
             if ((e.target as HTMLElement).closest("[data-clip]")) return
+            if ((e.target as HTMLElement).closest("[data-transition]")) return
             handleSeekFromPointer(e.clientX)
             onSelectClip(null)
+            onSelectTransition(null)
           }}
           onDragLeave={() => {
             setDropTargetTrackId(null)
@@ -795,7 +813,7 @@ export function Timeline({
                     )
                   })}
                   {trackClips.map((from) => {
-                    if (from.transitionOut?.type !== "crossfade") return null
+                    if (!from.transitionOut) return null
                     const to = trackClips.find(
                       (c) => c.id === from.transitionOut?.toClipId
                     )
@@ -806,25 +824,19 @@ export function Timeline({
                     const overlapEnd = Math.min(fromEnd, toEnd)
                     const overlapDur = overlapEnd - overlapStart
                     if (overlapDur <= 0) return null
-                    const maxDuration = Math.min(
-                      from.duration * 0.5,
-                      to.duration * 0.5
-                    )
                     return (
-                      <CrossfadeOverlapControl
+                      <TransitionOverlapControl
                         key={`xfade-${from.id}`}
                         fromClipId={from.id}
+                        type={from.transitionOut.type}
                         duration={from.transitionOut.duration}
-                        maxDuration={Math.max(FRAME_DURATION, maxDuration)}
                         leftPx={overlapStart * pixelsPerSecond}
                         widthPx={overlapDur * pixelsPerSecond}
-                        onChangeDuration={(fromClipId, nextDuration) =>
-                          onUpdateTransitionDuration({
-                            fromClipId,
-                            duration: nextDuration,
-                          })
-                        }
-                        onRemove={onRemoveTransition}
+                        selected={selectedTransitionId === from.id}
+                        onSelect={(id) => {
+                          onSelectTransition(id)
+                          onSelectClip(null)
+                        }}
                       />
                     )
                   })}

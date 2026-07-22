@@ -9,6 +9,7 @@ import {
 } from "./eq"
 import {
   compositionClipOpacity,
+  compositionClipRevealMask,
   previewStackZIndex,
   resolveClipLayout,
   type CompositionClip,
@@ -66,9 +67,12 @@ function layoutStyle(
   compositionWidth: number,
   compositionHeight: number,
   zIndex: number,
-  opacity: number
+  opacity: number,
+  siblings: CompositionClip[],
+  currentTime: number
 ): CSSProperties {
   const layout = resolveClipLayout(clip, compositionWidth, compositionHeight)
+  const reveal = compositionClipRevealMask(clip, currentTime, siblings)
   return {
     position: "absolute",
     left: `${(layout.x / compositionWidth) * 100}%`,
@@ -80,6 +84,15 @@ function layoutStyle(
     opacity,
     ...(clip.mask?.type === "circle"
       ? { clipPath: "circle(closest-side at 50% 50%)" }
+      : {}),
+    ...(reveal
+      ? {
+          ...reveal,
+          maskSize: "100% 100%",
+          WebkitMaskSize: "100% 100%",
+          maskRepeat: "no-repeat",
+          WebkitMaskRepeat: "no-repeat",
+        }
       : {}),
     ...(!isDefaultClipEq(clip.eq)
       ? { filter: `url(#${clipEqFilterId(clip.id)})` }
@@ -96,6 +109,7 @@ function PreviewVideo({
   compositionWidth,
   compositionHeight,
   opacity,
+  siblings,
   interactive,
   onSelect,
 }: {
@@ -107,6 +121,7 @@ function PreviewVideo({
   compositionWidth: number
   compositionHeight: number
   opacity: number
+  siblings: CompositionClip[]
   interactive?: boolean
   onSelect?: () => void
 }) {
@@ -145,7 +160,9 @@ function PreviewVideo({
         compositionWidth,
         compositionHeight,
         zIndex,
-        opacity
+        opacity,
+        siblings,
+        currentTime
       )}
       muted
       playsInline
@@ -165,19 +182,23 @@ function PreviewVideo({
 function PreviewImage({
   clip,
   src,
+  currentTime,
   zIndex,
   compositionWidth,
   compositionHeight,
   opacity,
+  siblings,
   interactive,
   onSelect,
 }: {
   clip: CompositionClip
   src: string
+  currentTime: number
   zIndex: number
   compositionWidth: number
   compositionHeight: number
   opacity: number
+  siblings: CompositionClip[]
   interactive?: boolean
   onSelect?: () => void
 }) {
@@ -195,7 +216,9 @@ function PreviewImage({
         compositionWidth,
         compositionHeight,
         zIndex,
-        opacity
+        opacity,
+        siblings,
+        currentTime
       )}
       draggable={false}
       onPointerDown={
@@ -344,10 +367,12 @@ export function CompositionPreview({
               key={clip.id}
               clip={clip}
               src={src}
+              currentTime={currentTime}
               zIndex={stackZ}
               compositionWidth={composition.width}
               compositionHeight={composition.height}
               opacity={opacity}
+              siblings={allVisual}
               interactive={interactive}
               onSelect={() => onSelectClip?.(clip.id)}
             />
@@ -364,6 +389,7 @@ export function CompositionPreview({
             compositionWidth={composition.width}
             compositionHeight={composition.height}
             opacity={opacity}
+            siblings={allVisual}
             interactive={interactive}
             onSelect={() => onSelectClip?.(clip.id)}
           />

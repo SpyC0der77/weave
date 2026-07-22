@@ -13,8 +13,10 @@ export type {
 export {
   compositionClipDuration,
   compositionClipOpacity,
+  compositionClipRevealMask,
   effectiveCompositionFades,
   getActiveClipsAtTime,
+  incomingTransitionFor,
   previewStackZIndex,
   resolveClipLayout,
 } from "./types"

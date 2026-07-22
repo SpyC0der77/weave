@@ -40,12 +40,16 @@ import { DEFAULT_RESOLUTION, type ViewportResolution } from "./resolutions"
 import { snapToFrame } from "./timeline-snap"
 import { Timeline } from "./timeline"
 import {
-  applyCrossfade,
+  applyTransition,
   clearTransitionsInvolving,
   findTransitionJunction,
   reconcileTransitions,
   removeCrossfade,
+  transitionLabel,
   updateCrossfadeDuration,
+  updateTransitionDirection,
+  type TransitionType,
+  type WipeDirection,
 } from "./transitions"
 import type { MediaItem, TimelineClip } from "./types"
 import { VideoPreview } from "./video-preview"
@@ -55,6 +59,9 @@ export function Editor() {
   const [mediaLoading, setMediaLoading] = useState(true)
   const [selectedMediaId, setSelectedMediaId] = useState<string | null>(null)
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null)
+  const [selectedTransitionId, setSelectedTransitionId] = useState<
+    string | null
+  >(null)
   const [clips, setClips] = useState<TimelineClip[]>([])
   const [currentTime, setCurrentTime] = useState(0)
   const [isPlaying, setIsPlaying] = useState(false)
@@ -390,36 +397,55 @@ export function Editor() {
     ({
       type,
       duration: transitionDuration,
+      direction,
       trackId,
       time,
     }: {
-      type: "crossfade"
+      type: TransitionType
       duration: number
+      direction?: WipeDirection
       trackId: string
       time: number
     }) => {
-      if (type !== "crossfade") return
       const threshold = Math.max(0.35, 20 / pixelsPerSecond)
       const junction = findTransitionJunction(clips, trackId, time, threshold)
       if (!junction) {
-        toast.error("Drop a crossfade between two adjacent video/image clips")
+        toast.error("Drop a transition between two adjacent video/image clips")
         return
       }
-      const result = applyCrossfade(
+      const result = applyTransition(
         clips,
         junction.from.id,
         junction.to.id,
-        transitionDuration
+        transitionDuration,
+        type,
+        direction
       )
       if (result.error) {
         toast.error(result.error)
         return
       }
       setClips(result.clips)
-      setSelectedClipId(junction.from.id)
-      toast.success(`Crossfade ${snapToFrame(transitionDuration)}s applied`)
+      setSelectedClipId(null)
+      setSelectedTransitionId(junction.from.id)
+      toast.success(
+        `${transitionLabel(type)} ${snapToFrame(transitionDuration)}s applied`
+      )
     },
     [clips, pixelsPerSecond]
+  )
+
+  const handleUpdateTransitionDirection = useCallback(
+    ({
+      fromClipId,
+      direction,
+    }: {
+      fromClipId: string
+      direction: WipeDirection
+    }) => {
+      setClips((prev) => updateTransitionDirection(prev, fromClipId, direction))
+    },
+    []
   )
 
   const handleApplyMask = useCallback(
@@ -535,6 +561,51 @@ export function Editor() {
     [clips, selectedClipId]
   )
 
+  const selectedTransition = useMemo(() => {
+    if (!selectedTransitionId) return null
+    const from = clips.find((c) => c.id === selectedTransitionId)
+    const transition = from?.transitionOut
+    if (!from || !transition) return null
+    const to = clips.find((c) => c.id === transition.toClipId)
+    if (!to) return null
+    return {
+      fromClipId: from.id,
+      toClipId: to.id,
+      type: transition.type,
+      duration: transition.duration,
+      direction: transition.direction,
+      maxDuration: Math.min(from.duration * 0.5, to.duration * 0.5),
+      fromName: from.name,
+      toName: to.name,
+    }
+  }, [clips, selectedTransitionId])
+
+  // Drop stale transition selection if the link was removed.
+  useEffect(() => {
+    if (!selectedTransitionId) return
+    const from = clips.find((c) => c.id === selectedTransitionId)
+    if (!from?.transitionOut) {
+      setSelectedTransitionId(null)
+    }
+  }, [clips, selectedTransitionId])
+
+  const selectClip = useCallback((id: string | null) => {
+    setSelectedClipId(id)
+    if (id) setSelectedTransitionId(null)
+  }, [])
+
+  const selectTransition = useCallback((fromClipId: string | null) => {
+    setSelectedTransitionId(fromClipId)
+    if (fromClipId) setSelectedClipId(null)
+  }, [])
+
+  const handleRemoveTransition = useCallback((fromClipId: string) => {
+    setClips((prev) => removeCrossfade(prev, fromClipId))
+    setSelectedTransitionId((current) =>
+      current === fromClipId ? null : current
+    )
+  }, [])
+
   const handleUpdateTransitionDuration = useCallback(
     ({
       fromClipId,
@@ -552,10 +623,6 @@ export function Editor() {
     },
     [clips]
   )
-
-  const handleRemoveTransition = useCallback((fromClipId: string) => {
-    setClips((prev) => removeCrossfade(prev, fromClipId))
-  }, [])
 
   const handleSetClipFades = useCallback(
     ({
@@ -655,7 +722,7 @@ export function Editor() {
                   onTogglePlay={() => setIsPlaying((p) => !p)}
                   onSeek={seek}
                   onSkip={(delta) => seek(currentTime + delta)}
-                  onSelectClip={setSelectedClipId}
+                  onSelectClip={selectClip}
                   onClipLayoutChange={handleClipLayoutChange}
                   onDropMedia={(mediaId) =>
                     handleDropMedia({
@@ -672,8 +739,16 @@ export function Editor() {
               <ResizablePanel defaultSize="22" minSize="16" maxSize="36">
                 <EffectsPanel
                   clip={selectedClip}
+                  transition={selectedTransition}
                   onMaskChange={handleMaskRadioChange}
                   onEqChange={handleEqChange}
+                  onTransitionDurationChange={(fromClipId, duration) =>
+                    handleUpdateTransitionDuration({ fromClipId, duration })
+                  }
+                  onTransitionDirectionChange={(fromClipId, direction) =>
+                    handleUpdateTransitionDirection({ fromClipId, direction })
+                  }
+                  onRemoveTransition={handleRemoveTransition}
                 />
               </ResizablePanel>
             </ResizablePanelGroup>
@@ -688,9 +763,11 @@ export function Editor() {
               duration={duration}
               currentTime={currentTime}
               selectedClipId={selectedClipId}
+              selectedTransitionId={selectedTransitionId}
               pixelsPerSecond={pixelsPerSecond}
               onSeek={seek}
-              onSelectClip={setSelectedClipId}
+              onSelectClip={selectClip}
+              onSelectTransition={selectTransition}
               onZoom={(delta) =>
                 setPixelsPerSecond((pps) =>
                   Math.min(Math.max(pps + delta, 16), 120)
@@ -698,7 +775,6 @@ export function Editor() {
               }
               onDropMedia={handleDropMedia}
               onDropTransition={handleDropTransition}
-              onUpdateTransitionDuration={handleUpdateTransitionDuration}
               onRemoveTransition={handleRemoveTransition}
               onMoveClip={handleMoveClip}
               onTrimClip={handleTrimClip}

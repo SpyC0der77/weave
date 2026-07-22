@@ -128,3 +128,53 @@
     @apply font-sans;
     }
 }
+
+/* Looping A→B previews in the Transitions gallery */
+@keyframes weave-thumb-xfade {
+  0% {
+    opacity: 0;
+  }
+  70%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes weave-thumb-wipe {
+  0% {
+    clip-path: inset(0 100% 0 0);
+  }
+  70%,
+  100% {
+    clip-path: inset(0 0 0 0);
+  }
+}
+@keyframes weave-thumb-smoothwipe {
+  0% {
+    -webkit-mask-position: 100% 0;
+    mask-position: 100% 0;
+  }
+  70%,
+  100% {
+    -webkit-mask-position: 0% 0;
+    mask-position: 0% 0;
+  }
+}
+@keyframes weave-thumb-iris {
+  0% {
+    clip-path: circle(0% at 50% 50%);
+  }
+  70%,
+  100% {
+    clip-path: circle(75% at 50% 50%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weave-transition-thumb [data-incoming] {
+    animation: none !important;
+    opacity: 1 !important;
+    clip-path: none !important;
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
+  }
+}

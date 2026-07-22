@@ -6,26 +6,117 @@ export const TRANSITION_DRAG_MIME = "application/x-weave-transition"
 export const DEFAULT_FADE_DURATION = 0.5
 export const DEFAULT_CROSSFADE_DURATION = 0.5
 
-export type TransitionType = "crossfade"
+export type TransitionType = "crossfade" | "wipe" | "smoothwipe" | "iris"
+
+/** Wipe / smoothwipe direction (incoming reveal travels this way). */
+export type WipeDirection = "left" | "right" | "up" | "down"
+
+export const WIPE_DIRECTIONS: Array<{
+  value: WipeDirection
+  label: string
+}> = [
+  { value: "left", label: "Left → Right" },
+  { value: "right", label: "Right → Left" },
+  { value: "up", label: "Top → Bottom" },
+  { value: "down", label: "Bottom → Top" },
+]
+
+export const DEFAULT_WIPE_DIRECTION: WipeDirection = "left"
 
 export type TransitionDragPayload = {
   type: TransitionType
   duration: number
+  direction?: WipeDirection
 }
 
 export type ClipTransitionOut = {
   type: TransitionType
   duration: number
   toClipId: string
+  /** Wipe / smoothwipe only */
+  direction?: WipeDirection
 }
 
-/** Single gallery item — duration is edited on the timeline overlap. */
-export const CROSSFADE_TRANSITION = {
+export type TransitionGalleryItem = {
+  id: string
+  type: TransitionType
+  label: string
+  duration: number
+  direction?: WipeDirection
+}
+
+export const CROSSFADE_TRANSITION: TransitionGalleryItem = {
   id: "crossfade",
-  type: "crossfade" as const,
+  type: "crossfade",
   label: "Crossfade",
-  description: "Dissolve between overlapping clips on the same track",
   duration: DEFAULT_CROSSFADE_DURATION,
+}
+
+export const WIPE_TRANSITION: TransitionGalleryItem = {
+  id: "wipe",
+  type: "wipe",
+  label: "Wipe",
+  duration: DEFAULT_CROSSFADE_DURATION,
+  direction: DEFAULT_WIPE_DIRECTION,
+}
+
+export const SMOOTH_WIPE_TRANSITION: TransitionGalleryItem = {
+  id: "smoothwipe",
+  type: "smoothwipe",
+  label: "Smooth Wipe",
+  duration: DEFAULT_CROSSFADE_DURATION,
+  direction: DEFAULT_WIPE_DIRECTION,
+}
+
+export const IRIS_TRANSITION: TransitionGalleryItem = {
+  id: "iris",
+  type: "iris",
+  label: "Iris",
+  duration: DEFAULT_CROSSFADE_DURATION,
+}
+
+export const TRANSITION_GALLERY: TransitionGalleryItem[] = [
+  CROSSFADE_TRANSITION,
+  WIPE_TRANSITION,
+  SMOOTH_WIPE_TRANSITION,
+  IRIS_TRANSITION,
+]
+
+const TRANSITION_TYPES = new Set<TransitionType>([
+  "crossfade",
+  "wipe",
+  "smoothwipe",
+  "iris",
+])
+
+export function isTransitionType(value: unknown): value is TransitionType {
+  return typeof value === "string" && TRANSITION_TYPES.has(value as TransitionType)
+}
+
+/** Normalize legacy "radial" → "iris". */
+export function normalizeTransitionType(
+  value: unknown
+): TransitionType | null {
+  if (value === "radial") return "iris"
+  if (isTransitionType(value)) return value
+  return null
+}
+
+export function usesWipeDirection(type: TransitionType): boolean {
+  return type === "wipe" || type === "smoothwipe"
+}
+
+export function transitionLabel(type: TransitionType): string {
+  switch (type) {
+    case "wipe":
+      return "Wipe"
+    case "smoothwipe":
+      return "Smooth Wipe"
+    case "iris":
+      return "Iris"
+    default:
+      return "Crossfade"
+  }
 }
 
 export function setTransitionDragData(
@@ -38,25 +129,30 @@ export function setTransitionDragData(
   event.dataTransfer.effectAllowed = "copy"
 }
 
-export function getTransitionDragPayload(
-  event: { dataTransfer: DataTransfer }
-): TransitionDragPayload | null {
+export function getTransitionDragPayload(event: {
+  dataTransfer: DataTransfer
+}): TransitionDragPayload | null {
   const raw =
     event.dataTransfer.getData(TRANSITION_DRAG_MIME) ||
     event.dataTransfer.getData("text/plain")
   if (!raw) return null
   try {
     const parsed = JSON.parse(raw) as TransitionDragPayload
-    if (parsed?.type === "crossfade" && typeof parsed.duration === "number") {
-      return {
-        type: "crossfade",
-        duration: Math.max(FRAME_DURATION, parsed.duration),
-      }
+    const type = normalizeTransitionType(parsed?.type)
+    if (!type || typeof parsed.duration !== "number") {
+      return null
     }
+    const payload: TransitionDragPayload = {
+      type,
+      duration: Math.max(FRAME_DURATION, parsed.duration),
+    }
+    if (usesWipeDirection(type)) {
+      payload.direction = normalizeWipeDirection(parsed.direction)
+    }
+    return payload
   } catch {
-    /* ignore */
+    return null
   }
-  return null
 }
 
 export function isTransitionDrag(event: {
@@ -67,8 +163,21 @@ export function isTransitionDrag(event: {
   )
 }
 
-/** Allowed overlap between two clips when a crossfade links them — or the
- *  max overlap allowed while dragging so a new crossfade can form. */
+export function normalizeWipeDirection(
+  value: unknown
+): WipeDirection {
+  if (
+    value === "left" ||
+    value === "right" ||
+    value === "up" ||
+    value === "down"
+  ) {
+    return value
+  }
+  return DEFAULT_WIPE_DIRECTION
+}
+
+/** Allowed overlap between two clips for transitions while dragging. */
 export function allowedOverlapBetween(
   clips: TimelineClip[],
   aId: string,
@@ -80,8 +189,7 @@ export function allowedOverlapBetween(
   return potentialCrossfadeOverlap(a, b)
 }
 
-/** Max crossfade duration two clips can share (0 for audio / different tracks).
- *  Capped at half of each clip so neither side is fully covered by the dissolve. */
+/** Max transition duration two clips can share (half of each clip). */
 export function potentialCrossfadeOverlap(
   a: Pick<TimelineClip, "type" | "trackId" | "duration">,
   b: Pick<TimelineClip, "type" | "trackId" | "duration">
@@ -101,10 +209,8 @@ function overlapAmount(
 }
 
 /**
- * Keep crossfades in sync with clip positions:
- * - consecutive same-track visual clips that overlap get a crossfade
- * - duration tracks the actual overlap (capped)
- * - links are removed when overlap disappears or order/track breaks
+ * Keep transitions in sync with clip positions.
+ * Preserves transition type/direction; auto-overlap creates a crossfade.
  */
 export function reconcileTransitions(clips: TimelineClip[]): TimelineClip[] {
   const byTrack = new Map<string, TimelineClip[]>()
@@ -117,7 +223,12 @@ export function reconcileTransitions(clips: TimelineClip[]): TimelineClip[] {
 
   const desired = new Map<
     string,
-    { toClipId: string; duration: number }
+    {
+      toClipId: string
+      duration: number
+      type: TransitionType
+      direction?: WipeDirection
+    }
   >()
 
   for (const trackClips of byTrack.values()) {
@@ -138,10 +249,23 @@ export function reconcileTransitions(clips: TimelineClip[]): TimelineClip[] {
       const maxDur = potentialCrossfadeOverlap(from, to)
       if (maxDur < FRAME_DURATION) continue
 
-      // Duration follows the dragged overlap up to half of each clip.
       const duration = snapToFrame(Math.min(overlap, maxDur))
       if (duration < FRAME_DURATION) continue
-      desired.set(from.id, { toClipId: to.id, duration })
+
+      const existing =
+        from.transitionOut?.toClipId === to.id ? from.transitionOut : null
+      const type: TransitionType =
+        normalizeTransitionType(existing?.type) ?? "crossfade"
+      const direction = usesWipeDirection(type)
+        ? normalizeWipeDirection(existing?.direction)
+        : undefined
+
+      desired.set(from.id, {
+        toClipId: to.id,
+        duration,
+        type,
+        ...(direction ? { direction } : {}),
+      })
     }
   }
 
@@ -158,19 +282,27 @@ export function reconcileTransitions(clips: TimelineClip[]): TimelineClip[] {
         : clip
     }
     const current = clip.transitionOut
+    const nextDirection = usesWipeDirection(link.type)
+      ? (link.direction ?? DEFAULT_WIPE_DIRECTION)
+      : undefined
     if (
-      current?.type === "crossfade" &&
+      current &&
+      current.type === link.type &&
       current.toClipId === link.toClipId &&
-      Math.abs(current.duration - link.duration) < 1e-6
+      Math.abs(current.duration - link.duration) < 1e-6 &&
+      (usesWipeDirection(link.type)
+        ? normalizeWipeDirection(current.direction) === nextDirection
+        : true)
     ) {
       return clip
     }
     return {
       ...clip,
       transitionOut: {
-        type: "crossfade" as const,
+        type: link.type,
         duration: link.duration,
         toClipId: link.toClipId,
+        ...(nextDirection ? { direction: nextDirection } : {}),
       },
     }
   })
@@ -212,11 +344,18 @@ export function findTransitionJunction(
     const to = trackClips[i + 1]
     const fromEnd = from.start + from.duration
     const alreadyLinked = from.transitionOut?.toClipId === to.id
-    const overlap = overlapAmount(from.start, fromEnd, to.start, to.start + to.duration)
-    const junction = alreadyLinked || overlap > 0
-      ? (Math.max(from.start, to.start) + Math.min(fromEnd, to.start + to.duration)) /
-        2
-      : fromEnd
+    const overlap = overlapAmount(
+      from.start,
+      fromEnd,
+      to.start,
+      to.start + to.duration
+    )
+    const junction =
+      alreadyLinked || overlap > 0
+        ? (Math.max(from.start, to.start) +
+            Math.min(fromEnd, to.start + to.duration)) /
+          2
+        : fromEnd
 
     const inGap =
       time >= fromEnd - threshold && time <= to.start + threshold
@@ -233,20 +372,22 @@ export function findTransitionJunction(
   return null
 }
 
-export function applyCrossfade(
+export function applyTransition(
   clips: TimelineClip[],
   fromId: string,
   toId: string,
-  duration: number
+  duration: number,
+  type: TransitionType = "crossfade",
+  direction?: WipeDirection
 ): { clips: TimelineClip[]; error?: string } {
   const from = clips.find((c) => c.id === fromId)
   const to = clips.find((c) => c.id === toId)
   if (!from || !to) return { clips, error: "Clips not found" }
   if (from.trackId !== to.trackId) {
-    return { clips, error: "Crossfade requires clips on the same track" }
+    return { clips, error: "Transition requires clips on the same track" }
   }
   if (from.type === "audio" || to.type === "audio") {
-    return { clips, error: "Crossfade only works on video or image clips" }
+    return { clips, error: "Transitions only work on video or image clips" }
   }
 
   let a = from
@@ -259,15 +400,14 @@ export function applyCrossfade(
   const maxDur = Math.min(a.duration * 0.5, b.duration * 0.5)
   const d = snapToFrame(Math.min(Math.max(FRAME_DURATION, duration), maxDur))
   if (d < FRAME_DURATION) {
-    return { clips, error: "Clips are too short for a crossfade" }
+    return { clips, error: "Clips are too short for a transition" }
   }
 
   const newBStart = snapToFrame(a.start + a.duration - d)
   if (newBStart < 0) {
-    return { clips, error: "Not enough room for this crossfade" }
+    return { clips, error: "Not enough room for this transition" }
   }
 
-  // Ensure the moved clip doesn't illegally overlap unrelated clips.
   const bEnd = newBStart + b.duration
   for (const other of clips) {
     if (other.id === a.id || other.id === b.id) continue
@@ -275,9 +415,13 @@ export function applyCrossfade(
     const otherEnd = other.start + other.duration
     const overlap = overlapAmount(newBStart, bEnd, other.start, otherEnd)
     if (overlap > 1e-6) {
-      return { clips, error: "Crossfade would overlap another clip" }
+      return { clips, error: "Transition would overlap another clip" }
     }
   }
+
+  const wipeDirection = usesWipeDirection(type)
+    ? normalizeWipeDirection(direction)
+    : undefined
 
   const next = clearTransitionsInvolving(
     clearTransitionsInvolving(clips, a.id),
@@ -287,9 +431,10 @@ export function applyCrossfade(
       return {
         ...clip,
         transitionOut: {
-          type: "crossfade" as const,
+          type,
           duration: d,
           toClipId: b.id,
+          ...(wipeDirection ? { direction: wipeDirection } : {}),
         },
       }
     }
@@ -302,7 +447,17 @@ export function applyCrossfade(
   return { clips: next }
 }
 
-/** Change an existing crossfade duration (repositions the incoming clip). */
+/** @deprecated Prefer applyTransition */
+export function applyCrossfade(
+  clips: TimelineClip[],
+  fromId: string,
+  toId: string,
+  duration: number
+): { clips: TimelineClip[]; error?: string } {
+  return applyTransition(clips, fromId, toId, duration, "crossfade")
+}
+
+/** Change an existing transition duration (repositions the incoming clip). */
 export function updateCrossfadeDuration(
   clips: TimelineClip[],
   fromClipId: string,
@@ -311,12 +466,38 @@ export function updateCrossfadeDuration(
   const from = clips.find((c) => c.id === fromClipId)
   const toId = from?.transitionOut?.toClipId
   if (!from?.transitionOut || !toId) {
-    return { clips, error: "No crossfade on this clip" }
+    return { clips, error: "No transition on this clip" }
   }
-  return applyCrossfade(clips, from.id, toId, duration)
+  return applyTransition(
+    clips,
+    from.id,
+    toId,
+    duration,
+    from.transitionOut.type,
+    from.transitionOut.direction
+  )
 }
 
-/** Remove a crossfade and abut the clips (incoming starts at outgoing end). */
+/** Update wipe direction without changing duration/overlap. */
+export function updateTransitionDirection(
+  clips: TimelineClip[],
+  fromClipId: string,
+  direction: WipeDirection
+): TimelineClip[] {
+  return clips.map((clip) => {
+    if (clip.id !== fromClipId || !clip.transitionOut) return clip
+    if (!usesWipeDirection(clip.transitionOut.type)) return clip
+    return {
+      ...clip,
+      transitionOut: {
+        ...clip.transitionOut,
+        direction: normalizeWipeDirection(direction),
+      },
+    }
+  })
+}
+
+/** Remove a transition and abut the clips (incoming starts at outgoing end). */
 export function removeCrossfade(
   clips: TimelineClip[],
   fromClipId: string
@@ -339,16 +520,18 @@ export function removeCrossfade(
   })
 }
 
-/** Effective fade-in/out including crossfade (incoming fade-in only). */
+/**
+ * Effective fade-in/out. Only crossfade boosts incoming fade-in;
+ * wipe/iris use spatial alpha instead.
+ */
 export function effectiveClipFades(
   clip: Pick<TimelineClip, "id" | "fadeIn" | "fadeOut" | "transitionOut">,
   clips: Array<Pick<TimelineClip, "id" | "transitionOut">>
 ): { fadeIn: number; fadeOut: number } {
   let fadeIn = clip.fadeIn ?? 0
   const fadeOut = clip.fadeOut ?? 0
-  // Keep the outgoing clip opaque; only the incoming fades in over it.
   const incoming = clips.find((c) => c.transitionOut?.toClipId === clip.id)
-  if (incoming?.transitionOut) {
+  if (incoming?.transitionOut?.type === "crossfade") {
     fadeIn = Math.max(fadeIn, incoming.transitionOut.duration)
   }
   return { fadeIn, fadeOut }

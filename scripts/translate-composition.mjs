@@ -214,10 +214,13 @@ function buildLayoutScaleFilter(layout) {
 function effectiveFades(clip, siblings) {
   let fadeIn = Number(clip.fadeIn) > 0 ? Number(clip.fadeIn) : 0
   let fadeOut = Number(clip.fadeOut) > 0 ? Number(clip.fadeOut) : 0
-  // Crossfade: only fade the incoming clip in over an opaque outgoing clip
-  // so overlay compositing equals A*(1-t)+B*t (no black bleed).
+  // Crossfade only: fade the incoming clip in over an opaque outgoing clip.
+  // Wipe / iris use spatial alpha instead (buildRevealFilter).
   const incoming = siblings.find((c) => c.transitionOut?.toClipId === clip.id)
-  if (incoming?.transitionOut?.duration > 0) {
+  if (
+    incoming?.transitionOut?.type === "crossfade" &&
+    incoming.transitionOut.duration > 0
+  ) {
     fadeIn = Math.max(fadeIn, Number(incoming.transitionOut.duration))
   }
   return { fadeIn, fadeOut }
@@ -238,13 +241,72 @@ function buildFadeFilter(clipDur, fadeIn, fadeOut) {
   return parts.join(",")
 }
 
-/** Shape mask inside the layout box (alpha only). */
+/**
+ * Spatial reveal for wipe / smoothwipe / iris on the incoming clip.
+ * Uses geq + T (clip-local seconds before setpts). After duration, fully opaque.
+ */
+function buildRevealFilter(transition) {
+  if (!transition || transition.type === "crossfade") return ""
+  const d = Number(transition.duration)
+  if (!(d > 0.001)) return ""
+  const ds = ffFloat(d)
+  const type = transition.type === "radial" ? "iris" : transition.type
+  const dir = transition.direction || "left"
+
+  let aExpr
+  if (type === "iris") {
+    aExpr =
+      `if(gte(T\\,${ds})\\,255\\,` +
+      `if(lte(hypot(X-W/2\\,Y-H/2)\\,hypot(W/2\\,H/2)*min(1\\,T/${ds}))\\,255\\,0))`
+  } else if (type === "smoothwipe") {
+    // Soft band ~8% of the wipe axis.
+    if (dir === "left") {
+      aExpr =
+        `if(gte(T\\,${ds})\\,255\\,` +
+        `clip((W*min(1\\,T/${ds})-X)/(0.08*W)*255\\,0\\,255))`
+    } else if (dir === "right") {
+      aExpr =
+        `if(gte(T\\,${ds})\\,255\\,` +
+        `clip((X-(W-W*min(1\\,T/${ds})))/(0.08*W)*255\\,0\\,255))`
+    } else if (dir === "up") {
+      aExpr =
+        `if(gte(T\\,${ds})\\,255\\,` +
+        `clip((H*min(1\\,T/${ds})-Y)/(0.08*H)*255\\,0\\,255))`
+    } else {
+      aExpr =
+        `if(gte(T\\,${ds})\\,255\\,` +
+        `clip((Y-(H-H*min(1\\,T/${ds})))/(0.08*H)*255\\,0\\,255))`
+    }
+  } else {
+    // Hard wipe
+    if (dir === "left") {
+      aExpr =
+        `if(gte(T\\,${ds})\\,255\\,` +
+        `if(lte(X\\,W*min(1\\,T/${ds}))\\,255\\,0))`
+    } else if (dir === "right") {
+      aExpr =
+        `if(gte(T\\,${ds})\\,255\\,` +
+        `if(gte(X\\,W-W*min(1\\,T/${ds}))\\,255\\,0))`
+    } else if (dir === "up") {
+      aExpr =
+        `if(gte(T\\,${ds})\\,255\\,` +
+        `if(lte(Y\\,H*min(1\\,T/${ds}))\\,255\\,0))`
+    } else {
+      aExpr =
+        `if(gte(T\\,${ds})\\,255\\,` +
+        `if(gte(Y\\,H-H*min(1\\,T/${ds}))\\,255\\,0))`
+    }
+  }
+
+  return `geq=lum='p(X,Y)':a='${aExpr}'`
+}
+
+/** Shape mask inside the layout box (alpha only). Preserves prior alpha. */
 function buildMaskFilter(mask) {
   if (!mask || mask.type !== "circle") return ""
-  // geq requires a luminance expression; copy luma and rewrite alpha to a circle.
   return (
     `geq=lum='p(X,Y)':` +
-    `a='if(lte(pow(X-W/2\\,2)+pow(Y-H/2\\,2)\\,pow(min(W\\,H)/2\\,2))\\,255\\,0)'`
+    `a='if(lte(pow(X-W/2\\,2)+pow(Y-H/2\\,2)\\,pow(min(W\\,H)/2\\,2))\\,alpha(X\\,Y)\\,0)'`
   )
 }
 
@@ -368,6 +430,10 @@ function buildSinglePassJob(doc, mediaRoot, outPath) {
     const { fadeIn, fadeOut } = effectiveFades(clip, allVisualClips)
     const fadeFilter = buildFadeFilter(clipDur, fadeIn, fadeOut)
     const eqFilter = buildEqFilter(clip.eq)
+    const fromTransition = allVisualClips.find(
+      (c) => c.transitionOut?.toClipId === clip.id
+    )?.transitionOut
+    const revealFilter = buildRevealFilter(fromTransition)
     const maskFilter = buildMaskFilter(clip.mask)
     const label = `vc${preparedVideoLabels.length}`
     filterParts.push(
@@ -375,6 +441,7 @@ function buildSinglePassJob(doc, mediaRoot, outPath) {
         `fps=${FPS},` +
         `${buildLayoutScaleFilter(layout)}` +
         (eqFilter ? `,${eqFilter}` : "") +
+        (revealFilter ? `,${revealFilter}` : "") +
         (maskFilter ? `,${maskFilter}` : "") +
         (fadeFilter ? `,${fadeFilter}` : "") +
         `,setpts=PTS-STARTPTS+${ffFloat(clip.start)}/TB` +
