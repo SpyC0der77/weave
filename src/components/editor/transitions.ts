@@ -67,7 +67,8 @@ export function isTransitionDrag(event: {
   )
 }
 
-/** Allowed overlap between two clips when a crossfade links them. */
+/** Allowed overlap between two clips when a crossfade links them — or the
+ *  max overlap allowed while dragging so a new crossfade can form. */
 export function allowedOverlapBetween(
   clips: TimelineClip[],
   aId: string,
@@ -76,9 +77,103 @@ export function allowedOverlapBetween(
   const a = clips.find((c) => c.id === aId)
   const b = clips.find((c) => c.id === bId)
   if (!a || !b) return 0
-  if (a.transitionOut?.toClipId === bId) return a.transitionOut.duration
-  if (b.transitionOut?.toClipId === aId) return b.transitionOut.duration
-  return 0
+  return potentialCrossfadeOverlap(a, b)
+}
+
+/** Max crossfade duration two clips can share (0 for audio / different tracks).
+ *  Capped at half of each clip so neither side is fully covered by the dissolve. */
+export function potentialCrossfadeOverlap(
+  a: Pick<TimelineClip, "type" | "trackId" | "duration">,
+  b: Pick<TimelineClip, "type" | "trackId" | "duration">
+): number {
+  if (a.trackId !== b.trackId) return 0
+  if (a.type === "audio" || b.type === "audio") return 0
+  return snapToFrame(Math.min(a.duration * 0.5, b.duration * 0.5))
+}
+
+function overlapAmount(
+  aStart: number,
+  aEnd: number,
+  bStart: number,
+  bEnd: number
+): number {
+  return Math.max(0, Math.min(aEnd, bEnd) - Math.max(aStart, bStart))
+}
+
+/**
+ * Keep crossfades in sync with clip positions:
+ * - consecutive same-track visual clips that overlap get a crossfade
+ * - duration tracks the actual overlap (capped)
+ * - links are removed when overlap disappears or order/track breaks
+ */
+export function reconcileTransitions(clips: TimelineClip[]): TimelineClip[] {
+  const byTrack = new Map<string, TimelineClip[]>()
+  for (const clip of clips) {
+    if (clip.type === "audio") continue
+    const list = byTrack.get(clip.trackId) ?? []
+    list.push(clip)
+    byTrack.set(clip.trackId, list)
+  }
+
+  const desired = new Map<
+    string,
+    { toClipId: string; duration: number }
+  >()
+
+  for (const trackClips of byTrack.values()) {
+    const sorted = [...trackClips].sort(
+      (a, b) => a.start - b.start || a.id.localeCompare(b.id)
+    )
+    for (let i = 0; i < sorted.length - 1; i++) {
+      const from = sorted[i]
+      const to = sorted[i + 1]
+      const overlap = overlapAmount(
+        from.start,
+        from.start + from.duration,
+        to.start,
+        to.start + to.duration
+      )
+      if (overlap < FRAME_DURATION) continue
+
+      const maxDur = potentialCrossfadeOverlap(from, to)
+      if (maxDur < FRAME_DURATION) continue
+
+      // Duration follows the dragged overlap up to half of each clip.
+      const duration = snapToFrame(Math.min(overlap, maxDur))
+      if (duration < FRAME_DURATION) continue
+      desired.set(from.id, { toClipId: to.id, duration })
+    }
+  }
+
+  return clips.map((clip) => {
+    if (clip.type === "audio") {
+      return clip.transitionOut
+        ? { ...clip, transitionOut: undefined }
+        : clip
+    }
+    const link = desired.get(clip.id)
+    if (!link) {
+      return clip.transitionOut
+        ? { ...clip, transitionOut: undefined }
+        : clip
+    }
+    const current = clip.transitionOut
+    if (
+      current?.type === "crossfade" &&
+      current.toClipId === link.toClipId &&
+      Math.abs(current.duration - link.duration) < 1e-6
+    ) {
+      return clip
+    }
+    return {
+      ...clip,
+      transitionOut: {
+        type: "crossfade" as const,
+        duration: link.duration,
+        toClipId: link.toClipId,
+      },
+    }
+  })
 }
 
 export function clearTransitionsInvolving(
@@ -94,15 +189,6 @@ export function clearTransitionsInvolving(
     }
     return clip
   })
-}
-
-function overlapAmount(
-  aStart: number,
-  aEnd: number,
-  bStart: number,
-  bEnd: number
-): number {
-  return Math.max(0, Math.min(aEnd, bEnd) - Math.max(aStart, bStart))
 }
 
 /**

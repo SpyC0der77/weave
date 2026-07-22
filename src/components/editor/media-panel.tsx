@@ -167,8 +167,8 @@ function TransitionsLibrary() {
     <ScrollArea className="min-h-0 flex-1">
       <div className="space-y-2 p-3">
         <p className="text-[0.625rem] text-muted-foreground">
-          Drag a crossfade onto the junction between two clips on the same
-          track. Click the overlap on the timeline to change duration.
+          Drag a crossfade onto a clip junction, or drag one clip so it overlaps
+          another on the same track. Click the overlap to edit duration.
         </p>
         <button
           type="button"

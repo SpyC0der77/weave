@@ -428,6 +428,14 @@ export function Timeline({
       if (!active || !final) return
 
       if (active.kind === "move") {
+        const original = clipsRef.current.find((c) => c.id === final.clipId)
+        if (
+          original &&
+          original.trackId === final.trackId &&
+          Math.abs(original.start - final.start) < 1e-6
+        ) {
+          return
+        }
         onMoveClipRef.current({
           clipId: final.clipId,
           trackId: final.trackId,

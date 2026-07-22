@@ -43,6 +43,7 @@ import {
   applyCrossfade,
   clearTransitionsInvolving,
   findTransitionJunction,
+  reconcileTransitions,
   removeCrossfade,
   updateCrossfadeDuration,
 } from "./transitions"
@@ -256,7 +257,7 @@ export function Editor() {
           : {}),
       }
 
-      setClips((prev) => [...prev, clip])
+      setClips((prev) => reconcileTransitions([...prev, clip]))
       setSelectedClipId(clipId)
       setSelectedMediaId(media.id)
       setIsPlaying(false)
@@ -306,11 +307,10 @@ export function Editor() {
         const moving = prev.find((clip) => clip.id === clipId)
         if (!moving) return prev
 
-        const cleared = clearTransitionsInvolving(prev, clipId)
         const placement = {
           trackId: resolveTrackId(moving.type, trackId),
           start: resolveNonOverlappingStart(
-            cleared,
+            prev,
             resolveTrackId(moving.type, trackId),
             moving.duration,
             start,
@@ -318,15 +318,22 @@ export function Editor() {
           ),
         }
 
-        return cleared.map((clip) => {
+        if (
+          placement.start === moving.start &&
+          placement.trackId === moving.trackId
+        ) {
+          return prev
+        }
+
+        const moved = prev.map((clip) => {
           if (clip.id !== clipId) return clip
           return {
             ...clip,
             start: placement.start,
             trackId: placement.trackId,
-            transitionOut: undefined,
           }
         })
+        return reconcileTransitions(moved)
       })
     },
     [resolveTrackId]
@@ -344,19 +351,28 @@ export function Editor() {
       duration: number
       mediaIn: number
     }) => {
-      setClips((prev) =>
-        clearTransitionsInvolving(prev, clipId).map((clip) =>
+      setClips((prev) => {
+        const current = prev.find((clip) => clip.id === clipId)
+        if (!current) return prev
+        if (
+          current.start === start &&
+          current.duration === nextDuration &&
+          current.mediaIn === mediaIn
+        ) {
+          return prev
+        }
+        const trimmed = prev.map((clip) =>
           clip.id === clipId
             ? {
                 ...clip,
                 start,
                 duration: nextDuration,
                 mediaIn,
-                transitionOut: undefined,
               }
             : clip
         )
-      )
+        return reconcileTransitions(trimmed)
+      })
     },
     []
   )
