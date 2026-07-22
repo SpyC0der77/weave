@@ -1,6 +1,8 @@
 import type { TimelineClip } from "./types"
 
-export const MIN_CLIP_DURATION = 0.1
+import { FRAME_DURATION, snapToFrame } from "./timeline-snap"
+
+export const MIN_CLIP_DURATION = FRAME_DURATION
 
 function rangesOverlap(
   aStart: number,
@@ -30,7 +32,7 @@ export function resolveNonOverlappingStart(
     }))
     .sort((a, b) => a.start - b.start)
 
-  const desired = Math.max(0, desiredStart)
+  const desired = snapToFrame(Math.max(0, desiredStart))
 
   const fits = (start: number) => {
     const end = start + duration
@@ -43,15 +45,15 @@ export function resolveNonOverlappingStart(
 
   const candidates = new Set<number>([0])
   for (const other of others) {
-    candidates.add(other.end)
-    candidates.add(Math.max(0, other.start - duration))
+    candidates.add(snapToFrame(other.end))
+    candidates.add(snapToFrame(Math.max(0, other.start - duration)))
   }
 
   let best: number | null = null
   let bestDistance = Number.POSITIVE_INFINITY
 
   for (const candidate of candidates) {
-    const start = Math.max(0, candidate)
+    const start = snapToFrame(Math.max(0, candidate))
     if (!fits(start)) continue
     const distance = Math.abs(start - desired)
     if (distance < bestDistance) {
@@ -63,7 +65,7 @@ export function resolveNonOverlappingStart(
   if (best !== null) return best
 
   const lastEnd = others.length > 0 ? Math.max(...others.map((o) => o.end)) : 0
-  return lastEnd
+  return snapToFrame(lastEnd)
 }
 
 function neighborsOnTrack(clips: TimelineClip[], clip: TimelineClip) {
@@ -91,16 +93,15 @@ export function resolveLeftTrim(
 
   // Limited by available media to the left (mediaIn >= 0)
   const earliestByMedia = timelineOut - mediaOut
-  const start = Math.min(
-    maxStart,
-    Math.max(minStart, earliestByMedia, desiredStart)
+  const start = snapToFrame(
+    Math.min(maxStart, Math.max(minStart, earliestByMedia, desiredStart))
   )
-  const duration = timelineOut - start
-  const mediaIn = mediaOut - duration
+  const duration = snapToFrame(timelineOut - start)
+  const mediaIn = snapToFrame(mediaOut - duration)
 
   return {
     start,
-    duration,
+    duration: Math.max(MIN_CLIP_DURATION, duration),
     mediaIn: Math.max(0, mediaIn),
   }
 }
@@ -116,13 +117,11 @@ export function resolveRightTrim(
   const maxByMedia = clip.start + (clip.sourceDuration - clip.mediaIn)
   const minEnd = clip.start + MIN_CLIP_DURATION
 
-  const end = Math.min(
-    maxByNeighbor,
-    maxByMedia,
-    Math.max(minEnd, desiredEnd)
+  const end = snapToFrame(
+    Math.min(maxByNeighbor, maxByMedia, Math.max(minEnd, desiredEnd))
   )
 
   return {
-    duration: Math.max(MIN_CLIP_DURATION, end - clip.start),
+    duration: Math.max(MIN_CLIP_DURATION, snapToFrame(end - clip.start)),
   }
 }

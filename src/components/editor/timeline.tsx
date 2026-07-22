@@ -21,6 +21,7 @@ import { getMediaDragId, MEDIA_DRAG_MIME } from "@/lib/media-library"
 import { cn } from "@/lib/utils"
 
 import { resolveLeftTrim, resolveRightTrim } from "./clip-placement"
+import { snapClipStart, snapToFrame } from "./timeline-snap"
 import type { TimelineClip, TimelineTrack } from "./types"
 import { formatTimecode } from "./utils"
 
@@ -110,6 +111,22 @@ export function Timeline({
   const [drag, setDrag] = useState<DragState | null>(null)
   const [preview, setPreview] = useState<ClipPreview | null>(null)
 
+  const dragRef = useRef(drag)
+  const previewRef = useRef(preview)
+  const clipsRef = useRef(clips)
+  const currentTimeRef = useRef(currentTime)
+  const constrainRef = useRef(constrainPlacement)
+  const onMoveClipRef = useRef(onMoveClip)
+  const onTrimClipRef = useRef(onTrimClip)
+
+  dragRef.current = drag
+  previewRef.current = preview
+  clipsRef.current = clips
+  currentTimeRef.current = currentTime
+  constrainRef.current = constrainPlacement
+  onMoveClipRef.current = onMoveClip
+  onTrimClipRef.current = onTrimClip
+
   const timelineWidth = Math.max(duration * pixelsPerSecond, 400)
 
   const ticks = useMemo(() => {
@@ -158,7 +175,7 @@ export function Timeline({
   }
 
   function handleSeekFromPointer(clientX: number) {
-    onSeek(Math.min(timeFromClientX(clientX), duration))
+    onSeek(Math.min(snapToFrame(timeFromClientX(clientX)), duration))
   }
 
   function isMediaDrag(event: DragEvent): boolean {
@@ -182,7 +199,7 @@ export function Timeline({
     onDropMedia({
       mediaId,
       trackId,
-      start: timeFromClientX(event.clientX),
+      start: snapToFrame(timeFromClientX(event.clientX)),
     })
   }
 
@@ -213,7 +230,6 @@ export function Timeline({
       duration: clip.duration,
       mediaIn: clip.mediaIn,
     })
-    event.currentTarget.setPointerCapture(event.pointerId)
   }
 
   function beginTrimDrag(
@@ -236,100 +252,137 @@ export function Timeline({
       duration: clip.duration,
       mediaIn: clip.mediaIn,
     })
-    event.currentTarget.setPointerCapture(event.pointerId)
   }
 
-  function updateDrag(event: ReactPointerEvent<HTMLElement>) {
+  // Keep drag alive for as long as the mouse is down — even if the clip snaps
+  // away from the cursor or the pointer leaves the timeline.
+  useEffect(() => {
     if (!drag) return
 
-    if (drag.kind === "move") {
-      const clip = clips.find((c) => c.id === drag.clipId)
-      if (!clip) return
-      const el = trackAreaRef.current
-      if (!el) return
-      const rect = el.getBoundingClientRect()
-      const x =
-        event.clientX -
-        rect.left +
-        el.scrollLeft -
-        LABEL_WIDTH -
-        drag.pointerOffsetX
-      const rawStart = Math.max(0, x / pixelsPerSecond)
-      const rawTrackId =
-        trackIdFromClientY(event.clientY) ?? drag.originTrackId
-      const placement = constrainPlacement({
-        clipId: drag.clipId,
-        trackId: rawTrackId,
-        start: rawStart,
-        duration: clip.duration,
-        mediaType: clip.type,
-      })
-      setPreview({
-        clipId: drag.clipId,
-        start: placement.start,
-        trackId: placement.trackId,
-        duration: clip.duration,
-        mediaIn: clip.mediaIn,
-      })
-      return
-    }
+    const computePreview = (
+      clientX: number,
+      clientY: number
+    ): ClipPreview | null => {
+      const active = dragRef.current
+      if (!active) return null
+      const allClips = clipsRef.current
 
-    const origin = drag.origin
-    if (drag.kind === "trim-left") {
-      const trimmed = resolveLeftTrim(
-        clips,
+      if (active.kind === "move") {
+        const clip = allClips.find((c) => c.id === active.clipId)
+        if (!clip) return null
+        const el = trackAreaRef.current
+        if (!el) return null
+        const rect = el.getBoundingClientRect()
+        const x =
+          clientX -
+          rect.left +
+          el.scrollLeft -
+          LABEL_WIDTH -
+          active.pointerOffsetX
+        const rawStart = Math.max(0, x / pixelsPerSecond)
+        const edgeTimes = allClips
+          .filter((c) => c.id !== active.clipId)
+          .flatMap((c) => [c.start, c.start + c.duration])
+        const snappedStart = snapClipStart({
+          rawStart,
+          duration: clip.duration,
+          currentTime: currentTimeRef.current,
+          edgeTimes,
+          pixelsPerSecond,
+        })
+        const rawTrackId =
+          trackIdFromClientY(clientY) ?? active.originTrackId
+        const placement = constrainRef.current({
+          clipId: active.clipId,
+          trackId: rawTrackId,
+          start: snappedStart,
+          duration: clip.duration,
+          mediaType: clip.type,
+        })
+        return {
+          clipId: active.clipId,
+          start: snapToFrame(placement.start),
+          trackId: placement.trackId,
+          duration: clip.duration,
+          mediaIn: clip.mediaIn,
+        }
+      }
+
+      const origin = active.origin
+      if (active.kind === "trim-left") {
+        const trimmed = resolveLeftTrim(
+          allClips,
+          origin,
+          snapToFrame(timeFromClientX(clientX))
+        )
+        return {
+          clipId: origin.id,
+          start: trimmed.start,
+          trackId: origin.trackId,
+          duration: trimmed.duration,
+          mediaIn: trimmed.mediaIn,
+        }
+      }
+
+      const trimmed = resolveRightTrim(
+        allClips,
         origin,
-        timeFromClientX(event.clientX)
+        snapToFrame(timeFromClientX(clientX))
       )
-      setPreview({
+      return {
         clipId: origin.id,
-        start: trimmed.start,
+        start: origin.start,
         trackId: origin.trackId,
         duration: trimmed.duration,
-        mediaIn: trimmed.mediaIn,
-      })
-      return
+        mediaIn: origin.mediaIn,
+      }
     }
 
-    const trimmed = resolveRightTrim(
-      clips,
-      origin,
-      timeFromClientX(event.clientX)
-    )
-    setPreview({
-      clipId: origin.id,
-      start: origin.start,
-      trackId: origin.trackId,
-      duration: trimmed.duration,
-      mediaIn: origin.mediaIn,
-    })
-  }
+    const onMove = (event: PointerEvent) => {
+      const next = computePreview(event.clientX, event.clientY)
+      if (next) {
+        previewRef.current = next
+        setPreview(next)
+      }
+    }
 
-  function endDrag(event: ReactPointerEvent<HTMLElement>) {
-    if (!drag) return
-    event.currentTarget.releasePointerCapture(event.pointerId)
-    const final = preview
-    const kind = drag.kind
-    setDrag(null)
-    setPreview(null)
-    if (!final) return
+    const onUp = (event: PointerEvent) => {
+      const active = dragRef.current
+      const final =
+        computePreview(event.clientX, event.clientY) ?? previewRef.current
+      setDrag(null)
+      setPreview(null)
+      previewRef.current = null
+      if (!active || !final) return
 
-    if (kind === "move") {
-      onMoveClip({
+      if (active.kind === "move") {
+        onMoveClipRef.current({
+          clipId: final.clipId,
+          trackId: final.trackId,
+          start: snapToFrame(final.start),
+        })
+        return
+      }
+
+      onTrimClipRef.current({
         clipId: final.clipId,
-        trackId: final.trackId,
-        start: final.start,
+        start: snapToFrame(final.start),
+        duration: snapToFrame(final.duration),
+        mediaIn: snapToFrame(final.mediaIn),
       })
-      return
     }
 
-    onTrimClip({
-      clipId: final.clipId,
-      start: final.start,
-      duration: final.duration,
-      mediaIn: final.mediaIn,
-    })
-  }
+    window.addEventListener("pointermove", onMove)
+    window.addEventListener("pointerup", onUp)
+    window.addEventListener("pointercancel", onUp)
+    return () => {
+      window.removeEventListener("pointermove", onMove)
+      window.removeEventListener("pointerup", onUp)
+      window.removeEventListener("pointercancel", onUp)
+    }
+    // trackIdFromClientY / timeFromClientX close over pixelsPerSecond & tracks
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- drag session keyed on `drag`
+  }, [drag, pixelsPerSecond, tracks])
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -422,9 +475,13 @@ export function Timeline({
       <ScrollArea className="min-h-0 flex-1">
         <div
           ref={trackAreaRef}
-          className="relative select-none"
+          className={cn(
+            "relative select-none",
+            drag && "cursor-grabbing"
+          )}
           style={{ minWidth: LABEL_WIDTH + timelineWidth }}
           onPointerDown={(e) => {
+            if (drag) return
             if ((e.target as HTMLElement).closest("[data-clip]")) return
             handleSeekFromPointer(e.clientX)
             onSelectClip(null)
@@ -497,7 +554,7 @@ export function Timeline({
                         key={clip.id}
                         data-clip
                         className={cn(
-                          "absolute top-1 bottom-1 touch-none rounded-md border text-left transition-shadow outline-none",
+                          "absolute top-1 bottom-1 touch-none rounded-md border text-left outline-none",
                           drag?.clipId === clip.id
                             ? "z-20"
                             : selectedClipId === clip.id
@@ -522,16 +579,12 @@ export function Timeline({
                               : "cursor-grab"
                           )}
                           onPointerDown={(e) => beginMoveDrag(e, clip)}
-                          onPointerMove={updateDrag}
-                          onPointerUp={endDrag}
-                          onPointerCancel={endDrag}
                         >
                           <span className="block truncate text-[0.625rem] font-medium text-white drop-shadow-sm">
                             {clip.name}
                           </span>
                         </div>
 
-                        {/* Trim handles */}
                         <div
                           role="separator"
                           aria-label="Trim start"
@@ -544,9 +597,6 @@ export function Timeline({
                           onPointerDown={(e) =>
                             beginTrimDrag(e, clip, "trim-left")
                           }
-                          onPointerMove={updateDrag}
-                          onPointerUp={endDrag}
-                          onPointerCancel={endDrag}
                         />
                         <div
                           role="separator"
@@ -560,9 +610,6 @@ export function Timeline({
                           onPointerDown={(e) =>
                             beginTrimDrag(e, clip, "trim-right")
                           }
-                          onPointerMove={updateDrag}
-                          onPointerUp={endDrag}
-                          onPointerCancel={endDrag}
                         />
                       </div>
                     )

@@ -1,4 +1,6 @@
-export function formatTimecode(seconds: number, fps = 30): string {
+import { TIMELINE_FPS } from "./timeline-snap"
+
+export function formatTimecode(seconds: number, fps = TIMELINE_FPS): string {
   const clamped = Math.max(0, seconds)
   const totalFrames = Math.floor(clamped * fps)
   const frames = totalFrames % fps
