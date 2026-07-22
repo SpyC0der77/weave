@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "translate": "node scripts/translate-composition.mjs",
+    "render": "node scripts/translate-composition.mjs --run"
   },
   "dependencies": {
     "@base-ui/react": "^1.6.0",

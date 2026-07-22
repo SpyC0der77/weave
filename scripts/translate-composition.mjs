@@ -1,0 +1,474 @@
+#!/usr/bin/env node
+/**
+ * Translate a Weave composition JSON into a single ffmpeg filter graph.
+ *
+ * Logical layers are still built separately in code (video bottom→top by
+ * zIndex, audio mixed together), but everything renders in one ffmpeg pass
+ * to final.mp4 — no intermediate layer files.
+ *
+ * Usage:
+ *   node scripts/translate-composition.mjs path/to/composition.json
+ *   node scripts/translate-composition.mjs composition.json --run
+ *   node scripts/translate-composition.mjs composition.json --out ./render --media .
+ *
+ * Requires ffmpeg on PATH.
+ */
+
+import { spawn } from "node:child_process"
+import {
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+  existsSync,
+} from "node:fs"
+import path from "node:path"
+import process from "node:process"
+
+const FPS = 30
+const SAMPLE_RATE = 48000
+
+function ffmpegBaseArgs() {
+  return ["-y", "-hide_banner", "-stats", "-loglevel", "warning"]
+}
+
+// ---------------------------------------------------------------------------
+// CLI
+// ---------------------------------------------------------------------------
+
+function printHelp() {
+  console.log(`Usage:
+  node scripts/translate-composition.mjs <composition.json> [options]
+
+Options:
+  --out <dir>       Output directory (default: ./output)
+  --media <dir>     Root for relative media paths (default: cwd)
+  --run             Execute the generated ffmpeg command
+  --print           Print the full ffmpeg command
+  --help            Show help
+
+Note: without --run this only writes the plan/script (no video is encoded).
+`)
+}
+
+function parseArgs(argv) {
+  const args = {
+    compositionPath: null,
+    outDir: path.resolve("output"),
+    mediaRoot: process.cwd(),
+    run: false,
+    print: false,
+  }
+
+  const positional = []
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]
+    if (arg === "--help" || arg === "-h") {
+      printHelp()
+      process.exit(0)
+    }
+    if (arg === "--run") {
+      args.run = true
+      continue
+    }
+    if (arg === "--print") {
+      args.print = true
+      continue
+    }
+    if (arg === "--out") {
+      args.outDir = path.resolve(argv[++i] ?? "output")
+      continue
+    }
+    if (arg === "--media") {
+      args.mediaRoot = path.resolve(argv[++i] ?? ".")
+      continue
+    }
+    if (arg.startsWith("-")) {
+      console.error(`Unknown option: ${arg}`)
+      printHelp()
+      process.exit(1)
+    }
+    positional.push(arg)
+  }
+
+  if (positional.length === 0) {
+    printHelp()
+    process.exit(1)
+  }
+
+  args.compositionPath = path.resolve(positional[0])
+  return args
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function shellQuote(value) {
+  if (process.platform === "win32") {
+    if (/[\s"&|;<>()[\]{}^%$]/u.test(value) || value.includes(",")) {
+      return `"${value.replaceAll('"', '`"')}"`
+    }
+    return value
+  }
+  if (/[^a-zA-Z0-9_@%+=:,./-]/u.test(value)) {
+    return `'${value.replaceAll("'", `'\\''`)}'`
+  }
+  return value
+}
+
+function ffFloat(n) {
+  return Number(n).toFixed(6).replace(/\.?0+$/u, "") || "0"
+}
+
+function resolveMedia(mediaRoot, relativePath) {
+  return path.resolve(mediaRoot, relativePath)
+}
+
+function ensureDir(dir) {
+  mkdirSync(dir, { recursive: true })
+}
+
+function validateComposition(doc) {
+  if (!doc || doc.version !== 1) {
+    throw new Error("composition.version must be 1")
+  }
+  if (!doc.width || !doc.height || !doc.duration) {
+    throw new Error("composition requires width, height, duration")
+  }
+  if (!Array.isArray(doc.layers)) {
+    throw new Error("composition.layers must be an array")
+  }
+}
+
+function effectiveDuration(doc) {
+  let maxEnd = 0
+  for (const layer of doc.layers) {
+    for (const clip of layer.clips) {
+      maxEnd = Math.max(maxEnd, clip.end)
+    }
+  }
+  return Math.max(doc.duration, maxEnd, 0.1)
+}
+
+// ---------------------------------------------------------------------------
+// Single-graph builder
+// ---------------------------------------------------------------------------
+
+/**
+ * Build one ffmpeg job: black base + all video clips overlaid by layer zIndex
+ * (low → high) + all audio clips delayed/mixed. Gaps show layers beneath
+ * (or black), same as stacking transparent layer files.
+ */
+function buildSinglePassJob(doc, mediaRoot, outPath) {
+  validateComposition(doc)
+
+  const duration = effectiveDuration(doc)
+  const { width, height } = doc
+
+  const videoLayers = doc.layers
+    .filter((l) => l.kind === "video")
+    .sort((a, b) => a.zIndex - b.zIndex)
+    .map((layer) => ({
+      ...layer,
+      clips: [...layer.clips].sort((a, b) => a.start - b.start),
+    }))
+
+  const audioLayers = doc.layers
+    .filter((l) => l.kind === "audio")
+    .sort((a, b) => a.zIndex - b.zIndex)
+    .map((layer) => ({
+      ...layer,
+      clips: [...layer.clips].sort((a, b) => a.start - b.start),
+    }))
+
+  const videoClips = videoLayers.flatMap((layer) =>
+    layer.clips.map((clip) => ({ clip, layerId: layer.id, zIndex: layer.zIndex }))
+  )
+  const audioClips = audioLayers.flatMap((layer) =>
+    layer.clips.map((clip) => ({ clip, layerId: layer.id, zIndex: layer.zIndex }))
+  )
+
+  const args = [...ffmpegBaseArgs()]
+  const filterParts = []
+
+  // Input 0: opaque black timeline base
+  args.push(
+    "-f",
+    "lavfi",
+    "-i",
+    `color=c=black:s=${width}x${height}:d=${ffFloat(duration)}:r=${FPS},format=yuv420p`
+  )
+
+  // Input 1: silence bed (keeps audio timeline length stable even with no clips)
+  args.push(
+    "-f",
+    "lavfi",
+    "-i",
+    `anullsrc=channel_layout=stereo:sample_rate=${SAMPLE_RATE}:d=${ffFloat(duration)}`
+  )
+
+  let nextInput = 2
+
+  // --- Video clips as inputs + prep filters ---
+  const preparedVideoLabels = []
+
+  for (const { clip } of videoClips) {
+    const inputIndex = nextInput++
+    const clipDur = Math.max(0.001, clip.end - clip.start)
+    const mediaDur = Math.max(0.001, clip.out - clip.in)
+    const mediaPath = resolveMedia(mediaRoot, clip.path)
+
+    if (!existsSync(mediaPath)) {
+      throw new Error(`Media not found for clip ${clip.id}: ${mediaPath}`)
+    }
+
+    if (clip.type === "image") {
+      args.push("-loop", "1", "-t", ffFloat(clipDur), "-i", mediaPath)
+    } else {
+      args.push("-ss", ffFloat(clip.in), "-t", ffFloat(mediaDur), "-i", mediaPath)
+    }
+
+    const label = `vc${preparedVideoLabels.length}`
+    filterParts.push(
+      `[${inputIndex}:v]` +
+        `fps=${FPS},` +
+        `scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
+        `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black,` +
+        `setpts=PTS-STARTPTS+${ffFloat(clip.start)}/TB` +
+        `[${label}]`
+    )
+    preparedVideoLabels.push(label)
+  }
+
+  // Overlay video bottom → top (already ordered by layer zIndex then start)
+  if (preparedVideoLabels.length === 0) {
+    filterParts.push(`[0:v]null[outv]`)
+  } else {
+    let last = "0:v"
+    preparedVideoLabels.forEach((label, index) => {
+      const outLabel =
+        index === preparedVideoLabels.length - 1 ? "outv" : `vt${index}`
+      filterParts.push(
+        `[${last}][${label}]overlay=0:0:eof_action=pass:format=auto[${outLabel}]`
+      )
+      last = outLabel
+    })
+  }
+
+  // --- Audio clips as inputs + delay filters ---
+  const preparedAudioLabels = []
+
+  for (const { clip } of audioClips) {
+    const inputIndex = nextInput++
+    const mediaDur = Math.max(0.001, clip.out - clip.in)
+    const mediaPath = resolveMedia(mediaRoot, clip.path)
+
+    if (!existsSync(mediaPath)) {
+      throw new Error(`Media not found for clip ${clip.id}: ${mediaPath}`)
+    }
+
+    args.push("-ss", ffFloat(clip.in), "-t", ffFloat(mediaDur), "-i", mediaPath)
+
+    const delayMs = Math.max(0, Math.round(clip.start * 1000))
+    const label = `ac${preparedAudioLabels.length}`
+    filterParts.push(
+      `[${inputIndex}:a]` +
+        `aformat=sample_rates=${SAMPLE_RATE}:channel_layouts=stereo,` +
+        `asetpts=PTS-STARTPTS,` +
+        `adelay=${delayMs}|${delayMs}` +
+        `[${label}]`
+    )
+    preparedAudioLabels.push(label)
+  }
+
+  if (preparedAudioLabels.length === 0) {
+    filterParts.push(`[1:a]anull[outa]`)
+  } else {
+    const mixInputs = [`[1:a]`, ...preparedAudioLabels.map((l) => `[${l}]`)].join(
+      ""
+    )
+    filterParts.push(
+      `${mixInputs}amix=inputs=${preparedAudioLabels.length + 1}:duration=first:dropout_transition=0:normalize=0[outa]`
+    )
+  }
+
+  args.push(
+    "-filter_complex",
+    filterParts.join(";"),
+    "-map",
+    "[outv]",
+    "-map",
+    "[outa]",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "veryfast",
+    "-crf",
+    "20",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "aac",
+    "-b:a",
+    "192k",
+    "-shortest",
+    "-movflags",
+    "+faststart",
+    outPath
+  )
+
+  return {
+    id: "final",
+    kind: "single-pass",
+    output: outPath,
+    args,
+    meta: {
+      duration,
+      width,
+      height,
+      videoLayers: videoLayers.length,
+      audioLayers: audioLayers.length,
+      videoClips: videoClips.length,
+      audioClips: audioClips.length,
+    },
+  }
+}
+
+function translateComposition(doc, { outDir, mediaRoot }) {
+  const outPath = path.join(outDir, "final.mp4")
+  const job = buildSinglePassJob(doc, mediaRoot, outPath)
+  return {
+    duration: job.meta.duration,
+    width: job.meta.width,
+    height: job.meta.height,
+    meta: job.meta,
+    jobs: [job],
+  }
+}
+
+function formatCommand(args) {
+  return ["ffmpeg", ...args].map(shellQuote).join(" ")
+}
+
+function runFfmpeg(args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn("ffmpeg", args, { stdio: "inherit" })
+    child.on("error", (err) => {
+      if (err.code === "ENOENT") {
+        reject(new Error("ffmpeg not found on PATH"))
+      } else {
+        reject(err)
+      }
+    })
+    child.on("exit", (code) => {
+      if (code === 0) resolve()
+      else reject(new Error(`ffmpeg exited with code ${code}`))
+    })
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Main
+// ---------------------------------------------------------------------------
+
+async function main() {
+  const options = parseArgs(process.argv.slice(2))
+
+  if (!existsSync(options.compositionPath)) {
+    console.error(`Composition not found: ${options.compositionPath}`)
+    process.exit(1)
+  }
+
+  const doc = JSON.parse(readFileSync(options.compositionPath, "utf8"))
+  const plan = translateComposition(doc, options)
+
+  ensureDir(options.outDir)
+
+  const planPath = path.join(options.outDir, "ffmpeg-plan.json")
+  const scriptPath = path.join(
+    options.outDir,
+    process.platform === "win32" ? "render.ps1" : "render.sh"
+  )
+
+  const job = plan.jobs[0]
+  const serializable = {
+    composition: options.compositionPath,
+    mediaRoot: options.mediaRoot,
+    mode: "single-pass",
+    duration: plan.duration,
+    width: plan.width,
+    height: plan.height,
+    videoLayers: plan.meta.videoLayers,
+    audioLayers: plan.meta.audioLayers,
+    videoClips: plan.meta.videoClips,
+    audioClips: plan.meta.audioClips,
+    steps: [
+      {
+        id: job.id,
+        kind: job.kind,
+        output: job.output,
+        command: formatCommand(job.args),
+        args: job.args,
+      },
+    ],
+  }
+
+  writeFileSync(planPath, JSON.stringify(serializable, null, 2))
+
+  if (process.platform === "win32") {
+    const lines = [
+      "$ErrorActionPreference = 'Stop'",
+      `Write-Host ">> single-pass render"`,
+      `& ffmpeg ${job.args.map((a) => shellQuote(a)).join(" ")}`,
+      `Write-Host "Done: ${job.output}"`,
+    ]
+    writeFileSync(scriptPath, lines.join("\n") + "\n")
+  } else {
+    const lines = [
+      "#!/usr/bin/env bash",
+      "set -euo pipefail",
+      `echo ">> single-pass render"`,
+      formatCommand(job.args),
+      `echo "Done: ${job.output}"`,
+    ]
+    writeFileSync(scriptPath, lines.join("\n") + "\n", { mode: 0o755 })
+  }
+
+  console.log(`Wrote plan:   ${planPath}`)
+  console.log(`Wrote script: ${scriptPath}`)
+  console.log(
+    `Single-pass graph: ${plan.meta.videoClips} video clip(s), ${plan.meta.audioClips} audio clip(s) across ${plan.meta.videoLayers} video + ${plan.meta.audioLayers} audio layer(s)`
+  )
+  console.log(
+    `Timeline: ${plan.duration.toFixed(2)}s @ ${plan.width}x${plan.height}`
+  )
+  console.log(`Output: ${job.output}`)
+
+  if (options.print || !options.run) {
+    console.log("")
+    console.log(`# ${job.id} (${job.kind})`)
+    if (options.print || !options.run) {
+      console.log(formatCommand(job.args))
+    }
+  }
+
+  if (!options.run) {
+    console.log(
+      "\nNo encode ran (plan only). To render:\n" +
+        `  npm run render -- ${shellQuote(options.compositionPath)} --media ${shellQuote(options.mediaRoot)}`
+    )
+    return
+  }
+
+  console.log(`\n[1/1] single-pass → ${job.output}`)
+  const started = Date.now()
+  await runFfmpeg(job.args)
+  const elapsed = ((Date.now() - started) / 1000).toFixed(1)
+  console.log(`✓ finished in ${elapsed}s`)
+  console.log(`\nFinal output: ${job.output}`)
+}
+
+main().catch((err) => {
+  console.error(err instanceof Error ? err.message : err)
+  process.exit(1)
+})

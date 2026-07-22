@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
+import { toast } from "sonner"
 
 import {
   ResizableHandle,
@@ -10,6 +11,7 @@ import {
   createMediaSrcResolver,
   loadMediaLibrary,
 } from "@/lib/media-library"
+import { requestCompositionRender } from "@/lib/render-api"
 
 import {
   buildCompositionDocument,
@@ -40,6 +42,7 @@ export function Editor() {
   const [isPlaying, setIsPlaying] = useState(false)
   const [pixelsPerSecond, setPixelsPerSecond] = useState(48)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [rendering, setRendering] = useState(false)
   const [resolution, setResolution] =
     useState<ViewportResolution>(DEFAULT_RESOLUTION)
 
@@ -262,14 +265,47 @@ export function Editor() {
     setSelectedClipId((current) => (current === clipId ? null : current))
   }, [])
 
+  const handleRender = useCallback(async () => {
+    if (rendering) return
+    if (clips.length === 0) {
+      toast.error("Add at least one clip to the timeline before rendering")
+      return
+    }
+
+    setRendering(true)
+    const toastId = toast.loading("Rendering composition…")
+    try {
+      const result = await requestCompositionRender(composition)
+      const seconds = ((result.elapsedMs ?? 0) / 1000).toFixed(1)
+      toast.success(`Render finished in ${seconds}s`, {
+        id: toastId,
+        description: result.output ?? "output/final.mp4",
+        action: result.url
+          ? {
+              label: "Open",
+              onClick: () => window.open(result.url, "_blank"),
+            }
+          : undefined,
+      })
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Render failed", {
+        id: toastId,
+      })
+    } finally {
+      setRendering(false)
+    }
+  }, [clips.length, composition, rendering])
+
   return (
     <TooltipProvider>
       <div className="flex h-svh flex-col overflow-hidden bg-background text-foreground">
         <EditorToolbar
           projectName="Untitled Project"
           resolution={resolution}
+          rendering={rendering}
           onOpenSettings={() => setSettingsOpen(true)}
           onExport={() => downloadCompositionJson(composition)}
+          onRender={() => void handleRender()}
         />
 
         <ResizablePanelGroup orientation="vertical" className="min-h-0 flex-1">

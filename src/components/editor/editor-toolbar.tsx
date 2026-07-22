@@ -1,5 +1,7 @@
 import {
+  Clapperboard,
   Download,
+  Loader2,
   Redo2,
   Settings,
   Undo2,
@@ -18,15 +20,19 @@ import type { ViewportResolution } from "./resolutions"
 type EditorToolbarProps = {
   projectName: string
   resolution: ViewportResolution
+  rendering?: boolean
   onOpenSettings: () => void
   onExport: () => void
+  onRender: () => void
 }
 
 export function EditorToolbar({
   projectName,
   resolution,
+  rendering = false,
   onOpenSettings,
   onExport,
+  onRender,
 }: EditorToolbarProps) {
   return (
     <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-background px-3">
@@ -74,9 +80,28 @@ export function EditorToolbar({
           </TooltipTrigger>
           <TooltipContent>Settings</TooltipContent>
         </Tooltip>
-        <Button size="sm" className="gap-1.5" onClick={onExport}>
+        <Button
+          size="sm"
+          variant="outline"
+          className="gap-1.5"
+          onClick={onExport}
+          disabled={rendering}
+        >
           <Download data-icon="inline-start" />
           Export JSON
+        </Button>
+        <Button
+          size="sm"
+          className="gap-1.5"
+          onClick={onRender}
+          disabled={rendering}
+        >
+          {rendering ? (
+            <Loader2 data-icon="inline-start" className="animate-spin" />
+          ) : (
+            <Clapperboard data-icon="inline-start" />
+          )}
+          {rendering ? "Rendering…" : "Render"}
         </Button>
       </div>
     </header>
