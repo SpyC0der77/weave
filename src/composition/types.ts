@@ -7,6 +7,22 @@
 
 export type CompositionMediaType = "video" | "audio" | "image"
 
+/** How media fills its layout box. */
+export type CompositionClipFit = "contain" | "cover" | "stretch"
+
+/**
+ * Viewport placement in composition pixels (origin top-left).
+ * When omitted on a clip, the translator/preview treat it as full-frame.
+ */
+export type CompositionClipLayout = {
+  x: number
+  y: number
+  width: number
+  height: number
+  /** Default: "contain" */
+  fit?: CompositionClipFit
+}
+
 export type CompositionClip = {
   id: string
   type: CompositionMediaType
@@ -22,6 +38,8 @@ export type CompositionClip = {
   in: number
   /** Out-point within the source media (seconds) */
   out: number
+  /** Optional size/position in the composition viewport */
+  layout?: CompositionClipLayout
 }
 
 export type CompositionLayer = {
@@ -68,4 +86,37 @@ export function getActiveClipsAtTime(
 
 export function compositionClipDuration(clip: CompositionClip): number {
   return Math.max(0, clip.end - clip.start)
+}
+
+export type ResolvedClipLayout = {
+  x: number
+  y: number
+  width: number
+  height: number
+  fit: CompositionClipFit
+}
+
+/** Resolve a clip's layout, defaulting to the full composition frame. */
+export function resolveClipLayout(
+  clip: Pick<CompositionClip, "layout">,
+  compositionWidth: number,
+  compositionHeight: number
+): ResolvedClipLayout {
+  const layout = clip.layout
+  if (!layout) {
+    return {
+      x: 0,
+      y: 0,
+      width: compositionWidth,
+      height: compositionHeight,
+      fit: "contain",
+    }
+  }
+  return {
+    x: layout.x,
+    y: layout.y,
+    width: Math.max(1, layout.width),
+    height: Math.max(1, layout.height),
+    fit: layout.fit ?? "contain",
+  }
 }

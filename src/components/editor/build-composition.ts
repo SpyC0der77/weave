@@ -63,6 +63,7 @@ function toCompositionClip(clip: TimelineClip) {
     end: clip.start + clip.duration,
     in: clip.mediaIn,
     out: clip.mediaIn + clip.duration,
+    ...(clip.layout && clip.type !== "audio" ? { layout: clip.layout } : {}),
   }
 }
 

@@ -140,6 +140,61 @@ function validateComposition(doc) {
   }
 }
 
+/** yuva420p / yuv420p require even dimensions; round down to nearest even ≥ min. */
+function toEven(n, min = 0) {
+  const rounded = Math.round(Number(n) || 0)
+  const even = rounded - (rounded % 2)
+  return Math.max(min, even)
+}
+
+function resolveClipLayout(clip, compositionWidth, compositionHeight) {
+  const fitDefault = "contain"
+  if (!clip.layout) {
+    return {
+      x: 0,
+      y: 0,
+      width: toEven(compositionWidth, 2),
+      height: toEven(compositionHeight, 2),
+      fit: fitDefault,
+    }
+  }
+  const fit =
+    clip.layout.fit === "cover" || clip.layout.fit === "stretch"
+      ? clip.layout.fit
+      : fitDefault
+  // Even size/position avoids "Padded dimensions cannot be smaller than input"
+  // after format=yuva420p rounds odd frames up.
+  return {
+    x: toEven(clip.layout.x, 0),
+    y: toEven(clip.layout.y, 0),
+    width: toEven(clip.layout.width, 2),
+    height: toEven(clip.layout.height, 2),
+    fit,
+  }
+}
+
+/** Build the scale/pad/crop chain that sizes media into the clip layout box. */
+function buildLayoutScaleFilter(layout) {
+  const { width, height, fit } = layout
+  if (fit === "stretch") {
+    return `scale=${width}:${height}`
+  }
+  if (fit === "cover") {
+    return (
+      `scale=${width}:${height}:force_original_aspect_ratio=increase,` +
+      `crop=${width}:${height}`
+    )
+  }
+  // contain — letterbox inside a transparent box so overlay only covers the layout rect.
+  // Force even iw/ih before format=yuva420p so pad never sees a rounded-up frame.
+  return (
+    `scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
+    `scale=trunc(iw/2)*2:trunc(ih/2)*2,` +
+    `format=yuva420p,` +
+    `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=0x00000000`
+  )
+}
+
 function effectiveDuration(doc) {
   let maxEnd = 0
   for (const layer of doc.layers) {
@@ -228,16 +283,16 @@ function buildSinglePassJob(doc, mediaRoot, outPath) {
       args.push("-ss", ffFloat(clip.in), "-t", ffFloat(mediaDur), "-i", mediaPath)
     }
 
+    const layout = resolveClipLayout(clip, width, height)
     const label = `vc${preparedVideoLabels.length}`
     filterParts.push(
       `[${inputIndex}:v]` +
         `fps=${FPS},` +
-        `scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
-        `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black,` +
+        `${buildLayoutScaleFilter(layout)},` +
         `setpts=PTS-STARTPTS+${ffFloat(clip.start)}/TB` +
         `[${label}]`
     )
-    preparedVideoLabels.push(label)
+    preparedVideoLabels.push({ label, x: layout.x, y: layout.y })
   }
 
   // Overlay video bottom → top (already ordered by layer zIndex then start)
@@ -245,11 +300,11 @@ function buildSinglePassJob(doc, mediaRoot, outPath) {
     filterParts.push(`[0:v]null[outv]`)
   } else {
     let last = "0:v"
-    preparedVideoLabels.forEach((label, index) => {
+    preparedVideoLabels.forEach(({ label, x, y }, index) => {
       const outLabel =
         index === preparedVideoLabels.length - 1 ? "outv" : `vt${index}`
       filterParts.push(
-        `[${last}][${label}]overlay=0:0:eof_action=pass:format=auto[${outLabel}]`
+        `[${last}][${label}]overlay=${x}:${y}:eof_action=pass:format=auto[${outLabel}]`
       )
       last = outLabel
     })

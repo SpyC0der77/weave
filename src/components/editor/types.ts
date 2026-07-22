@@ -1,3 +1,5 @@
+import type { CompositionClipLayout } from "@/composition"
+
 export type MediaType = "video" | "audio" | "image"
 
 export type MediaItem = {
@@ -10,7 +12,12 @@ export type MediaItem = {
   /** Browser-resolvable URL for previews / scrubbing */
   src: string
   thumbnail?: string
+  /** Intrinsic pixel size for video/image (used for layout aspect lock) */
+  width?: number
+  height?: number
 }
+
+export type ClipLayout = CompositionClipLayout
 
 export type TimelineClip = {
   id: string
@@ -27,6 +34,15 @@ export type TimelineClip = {
   /** Full source media length in seconds (trim limit) */
   sourceDuration: number
   color: string
+  /**
+   * Viewport placement for video/image clips (composition pixels).
+   * Audio clips omit this.
+   */
+  layout?: ClipLayout
+  /** Intrinsic media width in pixels (video/image); locks layout aspect ratio */
+  sourceWidth?: number
+  /** Intrinsic media height in pixels (video/image); locks layout aspect ratio */
+  sourceHeight?: number
 }
 
 export type TimelineTrack = {

@@ -1,10 +1,12 @@
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, type CSSProperties } from "react"
 
 import { cn } from "@/lib/utils"
 
 import {
   getActiveClipsAtTime,
+  resolveClipLayout,
   type CompositionClip,
+  type CompositionClipFit,
   type CompositionDocument,
 } from "./types"
 
@@ -31,18 +33,46 @@ function mediaLocalTime(clip: CompositionClip, currentTime: number): number {
   return Math.max(0, currentTime - clip.start + clip.in)
 }
 
+function objectFitFor(fit: CompositionClipFit): CSSProperties["objectFit"] {
+  if (fit === "cover") return "cover"
+  if (fit === "stretch") return "fill"
+  return "contain"
+}
+
+function layoutStyle(
+  clip: CompositionClip,
+  compositionWidth: number,
+  compositionHeight: number,
+  zIndex: number
+): CSSProperties {
+  const layout = resolveClipLayout(clip, compositionWidth, compositionHeight)
+  return {
+    position: "absolute",
+    left: `${(layout.x / compositionWidth) * 100}%`,
+    top: `${(layout.y / compositionHeight) * 100}%`,
+    width: `${(layout.width / compositionWidth) * 100}%`,
+    height: `${(layout.height / compositionHeight) * 100}%`,
+    zIndex,
+    objectFit: objectFitFor(layout.fit),
+  }
+}
+
 function PreviewVideo({
   clip,
   src,
   currentTime,
   isPlaying,
   zIndex,
+  compositionWidth,
+  compositionHeight,
 }: {
   clip: CompositionClip
   src: string
   currentTime: number
   isPlaying: boolean
   zIndex: number
+  compositionWidth: number
+  compositionHeight: number
 }) {
   const ref = useRef<HTMLVideoElement>(null)
   const localTime = mediaLocalTime(clip, currentTime)
@@ -71,8 +101,8 @@ function PreviewVideo({
       data-clip-id={clip.id}
       data-layer-z={zIndex}
       src={src}
-      className="absolute inset-0 size-full object-contain"
-      style={{ zIndex }}
+      className="pointer-events-none"
+      style={layoutStyle(clip, compositionWidth, compositionHeight, zIndex)}
       muted
       playsInline
       preload="auto"
@@ -84,10 +114,14 @@ function PreviewImage({
   clip,
   src,
   zIndex,
+  compositionWidth,
+  compositionHeight,
 }: {
   clip: CompositionClip
   src: string
   zIndex: number
+  compositionWidth: number
+  compositionHeight: number
 }) {
   return (
     <img
@@ -95,8 +129,8 @@ function PreviewImage({
       data-layer-z={zIndex}
       src={src}
       alt={clip.label}
-      className="absolute inset-0 size-full object-contain"
-      style={{ zIndex }}
+      className="pointer-events-none"
+      style={layoutStyle(clip, compositionWidth, compositionHeight, zIndex)}
       draggable={false}
     />
   )
@@ -201,6 +235,8 @@ export function CompositionPreview({
                 clip={clip}
                 src={src}
                 zIndex={clip.zIndex}
+                compositionWidth={composition.width}
+                compositionHeight={composition.height}
               />
             )
           }
@@ -212,6 +248,8 @@ export function CompositionPreview({
               currentTime={currentTime}
               isPlaying={isPlaying}
               zIndex={clip.zIndex}
+              compositionWidth={composition.width}
+              compositionHeight={composition.height}
             />
           )
         })

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 
+import type { CompositionClipLayout } from "@/composition"
 import {
   ResizableHandle,
   ResizablePanel,
@@ -17,6 +18,7 @@ import {
   buildCompositionDocument,
   downloadCompositionJson,
 } from "./build-composition"
+import { fittedLayout, scaleLayout } from "./clip-layout"
 import { resolveNonOverlappingStart } from "./clip-placement"
 import { EditorSettingsDialog } from "./editor-settings-dialog"
 import { EditorToolbar } from "./editor-toolbar"
@@ -45,6 +47,7 @@ export function Editor() {
   const [rendering, setRendering] = useState(false)
   const [resolution, setResolution] =
     useState<ViewportResolution>(DEFAULT_RESOLUTION)
+  const previousResolutionRef = useRef(resolution)
 
   useEffect(() => {
     let cancelled = false
@@ -59,6 +62,37 @@ export function Editor() {
       cancelled = true
     }
   }, [])
+
+  useEffect(() => {
+    const prev = previousResolutionRef.current
+    if (
+      prev.width === resolution.width &&
+      prev.height === resolution.height
+    ) {
+      return
+    }
+    previousResolutionRef.current = resolution
+    setClips((clipsPrev) =>
+      clipsPrev.map((clip) => {
+        if (clip.type === "audio" || !clip.layout) return clip
+        const aspect =
+          clip.sourceWidth && clip.sourceHeight
+            ? clip.sourceWidth / clip.sourceHeight
+            : clip.layout.width / Math.max(1, clip.layout.height)
+        return {
+          ...clip,
+          layout: scaleLayout(
+            clip.layout,
+            prev.width,
+            prev.height,
+            resolution.width,
+            resolution.height,
+            aspect
+          ),
+        }
+      })
+    )
+  }, [resolution])
 
   /** Timeline is the producer — composition JSON is derived from it. */
   const composition = useMemo(
@@ -176,6 +210,12 @@ export function Editor() {
       })
 
       const clipId = `clip-${crypto.randomUUID()}`
+      const sourceWidth = media.width
+      const sourceHeight = media.height
+      const aspect =
+        sourceWidth && sourceHeight
+          ? sourceWidth / sourceHeight
+          : resolution.width / resolution.height
       const clip: TimelineClip = {
         id: clipId,
         mediaId: media.id,
@@ -188,6 +228,17 @@ export function Editor() {
         mediaIn: 0,
         sourceDuration: media.duration,
         color: clipColorFor(media.type),
+        ...(media.type !== "audio"
+          ? {
+              sourceWidth,
+              sourceHeight,
+              layout: fittedLayout(
+                resolution.width,
+                resolution.height,
+                aspect
+              ),
+            }
+          : {}),
       }
 
       setClips((prev) => [...prev, clip])
@@ -196,8 +247,33 @@ export function Editor() {
       setIsPlaying(false)
       setCurrentTime(clip.start)
     },
-    [clips.length, constrainPlacement, mediaItems]
+    [constrainPlacement, mediaItems, resolution.height, resolution.width]
   )
+
+  const handleClipLayoutChange = useCallback(
+    (clipId: string, layout: CompositionClipLayout) => {
+      setClips((prev) =>
+        prev.map((clip) =>
+          clip.id === clipId && clip.type !== "audio"
+            ? { ...clip, layout }
+            : clip
+        )
+      )
+    },
+    []
+  )
+
+  const selectedClipAspectRatio = useMemo(() => {
+    const clip = clips.find((c) => c.id === selectedClipId)
+    if (!clip || clip.type === "audio") return null
+    if (clip.sourceWidth && clip.sourceHeight) {
+      return clip.sourceWidth / clip.sourceHeight
+    }
+    if (clip.layout) {
+      return clip.layout.width / Math.max(1, clip.layout.height)
+    }
+    return resolution.width / resolution.height
+  }, [clips, resolution.height, resolution.width, selectedClipId])
 
   const handleMoveClip = useCallback(
     ({
@@ -330,10 +406,13 @@ export function Editor() {
                   composition={composition}
                   currentTime={currentTime}
                   isPlaying={isPlaying}
+                  selectedClipId={selectedClipId}
+                  selectedClipAspectRatio={selectedClipAspectRatio}
                   resolveSrc={resolveSrc}
                   onTogglePlay={() => setIsPlaying((p) => !p)}
                   onSeek={seek}
                   onSkip={(delta) => seek(currentTime + delta)}
+                  onClipLayoutChange={handleClipLayoutChange}
                 />
               </ResizablePanel>
             </ResizablePanelGroup>

@@ -9,7 +9,10 @@ import {
 } from "lucide-react"
 
 import { CompositionPreview } from "@/composition"
-import type { CompositionDocument } from "@/composition"
+import type {
+  CompositionClipLayout,
+  CompositionDocument,
+} from "@/composition"
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { Slider } from "@/components/ui/slider"
@@ -19,29 +22,62 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 
+import { ClipLayoutOverlay } from "./clip-layout-overlay"
 import { formatTimecode } from "./utils"
 
 type VideoPreviewProps = {
   composition: CompositionDocument
   currentTime: number
   isPlaying: boolean
+  selectedClipId: string | null
+  /** Source media aspect ratio (width/height) for the selected clip */
+  selectedClipAspectRatio: number | null
   resolveSrc: (path: string) => string
   onTogglePlay: () => void
   onSeek: (time: number) => void
   onSkip: (delta: number) => void
+  onClipLayoutChange: (clipId: string, layout: CompositionClipLayout) => void
+}
+
+function isSelectedClipActive(
+  composition: CompositionDocument,
+  clipId: string | null,
+  currentTime: number
+): boolean {
+  if (!clipId) return false
+  for (const layer of composition.layers) {
+    for (const clip of layer.clips) {
+      if (
+        clip.id === clipId &&
+        (clip.type === "video" || clip.type === "image") &&
+        currentTime >= clip.start &&
+        currentTime < clip.end
+      ) {
+        return true
+      }
+    }
+  }
+  return false
 }
 
 export function VideoPreview({
   composition,
   currentTime,
   isPlaying,
+  selectedClipId,
+  selectedClipAspectRatio,
   resolveSrc,
   onTogglePlay,
   onSeek,
   onSkip,
+  onClipLayoutChange,
 }: VideoPreviewProps) {
   const { width, height, duration } = composition
   const [volume, setVolume] = useState(0.7)
+  const showLayoutOverlay =
+    isSelectedClipActive(composition, selectedClipId, currentTime) &&
+    selectedClipAspectRatio != null &&
+    selectedClipAspectRatio > 0
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
@@ -63,6 +99,14 @@ export function VideoPreview({
               resolveSrc={resolveSrc}
               className="size-full"
             />
+            {showLayoutOverlay && selectedClipId && selectedClipAspectRatio ? (
+              <ClipLayoutOverlay
+                composition={composition}
+                clipId={selectedClipId}
+                aspectRatio={selectedClipAspectRatio}
+                onLayoutChange={onClipLayoutChange}
+              />
+            ) : null}
           </div>
         </div>
       </div>

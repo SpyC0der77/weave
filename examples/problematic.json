@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "width": 1920,
+  "height": 1080,
+  "duration": 32,
+  "layers": [
+    {
+      "id": "v1",
+      "name": "V1",
+      "kind": "video",
+      "zIndex": 1,
+      "clips": [
+        {
+          "id": "clip-79b631eb-49f3-4b97-b31b-a629267fdb6a",
+          "type": "image",
+          "path": "media/dara-nikor-leo-logo-7402592_640.png",
+          "label": "dara-nikor-leo-logo-7402592_640",
+          "start": 0.020833333333333332,
+          "end": 5.020833333333333,
+          "in": 0,
+          "out": 5,
+          "layout": {
+            "x": 184.75110865329702,
+            "y": 290.08628282775896,
+            "width": 425.1653574788453,
+            "height": 425.1653574788453,
+            "fit": "contain"
+          }
+        }
+      ]
+    },
+    {
+      "id": "v2",
+      "name": "V2",
+      "kind": "video",
+      "zIndex": 0,
+      "clips": [
+        {
+          "id": "clip-3e8458fb-ad6b-4500-aa66-df54d3eb1ab0",
+          "type": "video",
+          "path": "media/1.mp4",
+          "label": "1",
+          "start": 0,
+          "end": 30,
+          "in": 0,
+          "out": 30,
+          "layout": {
+            "x": 384.47402192644745,
+            "y": 108.1333186668133,
+            "width": 1535.5259780735526,
+            "height": 863.7333626663734,
+            "fit": "contain"
+          }
+        }
+      ]
+    },
+    {
+      "id": "a1",
+      "name": "A1",
+      "kind": "audio",
+      "zIndex": 1,
+      "clips": []
+    },
+    {
+      "id": "a2",
+      "name": "A2",
+      "kind": "audio",
+      "zIndex": 0,
+      "clips": []
+    }
+  ]
+}

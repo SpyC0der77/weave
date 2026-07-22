@@ -37,12 +37,32 @@ function mediaTypeFromExt(ext: string): MediaType | null {
   return null
 }
 
-function probeMediaDuration(
-  src: string,
-  kind: "video" | "audio"
-): Promise<number> {
+function probeVideoMeta(
+  src: string
+): Promise<{ duration: number; width: number; height: number }> {
   return new Promise((resolve) => {
-    const el = document.createElement(kind)
+    const el = document.createElement("video")
+    el.preload = "metadata"
+    const finish = (duration: number, width: number, height: number) => {
+      el.removeAttribute("src")
+      el.load()
+      resolve({ duration, width, height })
+    }
+    el.onloadedmetadata = () => {
+      finish(
+        Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 5,
+        el.videoWidth || 1920,
+        el.videoHeight || 1080
+      )
+    }
+    el.onerror = () => finish(5, 1920, 1080)
+    el.src = src
+  })
+}
+
+function probeAudioDuration(src: string): Promise<number> {
+  return new Promise((resolve) => {
+    const el = document.createElement("audio")
     el.preload = "metadata"
     const finish = (duration: number) => {
       el.removeAttribute("src")
@@ -54,6 +74,22 @@ function probeMediaDuration(
     }
     el.onerror = () => finish(5)
     el.src = src
+  })
+}
+
+function probeImageSize(
+  src: string
+): Promise<{ width: number; height: number }> {
+  return new Promise((resolve) => {
+    const img = new Image()
+    img.onload = () => {
+      resolve({
+        width: img.naturalWidth || 1920,
+        height: img.naturalHeight || 1080,
+      })
+    }
+    img.onerror = () => resolve({ width: 1920, height: 1080 })
+    img.src = src
   })
 }
 
@@ -86,17 +122,41 @@ export async function loadMediaLibrary(): Promise<MediaItem[]> {
 
   return Promise.all(
     sources.map(async (source) => {
-      let duration = 5
-      if (source.type === "video" || source.type === "audio") {
-        duration = await probeMediaDuration(source.src, source.type)
+      if (source.type === "video") {
+        const meta = await probeVideoMeta(source.src)
+        return {
+          id: source.id,
+          name: source.name,
+          type: source.type,
+          path: source.path,
+          src: source.src,
+          duration: meta.duration,
+          width: meta.width,
+          height: meta.height,
+        } satisfies MediaItem
       }
+
+      if (source.type === "audio") {
+        return {
+          id: source.id,
+          name: source.name,
+          type: source.type,
+          path: source.path,
+          src: source.src,
+          duration: await probeAudioDuration(source.src),
+        } satisfies MediaItem
+      }
+
+      const size = await probeImageSize(source.src)
       return {
         id: source.id,
         name: source.name,
         type: source.type,
         path: source.path,
         src: source.src,
-        duration,
+        duration: 5,
+        width: size.width,
+        height: size.height,
       } satisfies MediaItem
     })
   )
