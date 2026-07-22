@@ -84,21 +84,23 @@ export function VideoPreview({
       <div className="min-h-0 flex-1 overflow-hidden p-3 sm:p-4">
         <div className="grid size-full place-items-center [container-type:size]">
           <div
-            className="relative overflow-hidden rounded-lg border border-border shadow-sm"
+            className="relative border border-border shadow-sm"
             style={{
               aspectRatio: `${width} / ${height}`,
               width: `min(100cqw, calc(100cqh * ${width} / ${height}))`,
               height: `min(100cqh, calc(100cqw * ${height} / ${width}))`,
             }}
           >
-            <CompositionPreview
-              composition={composition}
-              currentTime={currentTime}
-              isPlaying={isPlaying}
-              volume={volume}
-              resolveSrc={resolveSrc}
-              className="size-full"
-            />
+            <div className="absolute inset-0 z-0 overflow-hidden">
+              <CompositionPreview
+                composition={composition}
+                currentTime={currentTime}
+                isPlaying={isPlaying}
+                volume={volume}
+                resolveSrc={resolveSrc}
+                className="size-full"
+              />
+            </div>
             {showLayoutOverlay && selectedClipId && selectedClipAspectRatio ? (
               <ClipLayoutOverlay
                 composition={composition}

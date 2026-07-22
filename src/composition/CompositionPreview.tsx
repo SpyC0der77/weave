@@ -4,7 +4,6 @@ import { cn } from "@/lib/utils"
 
 import {
   compositionClipOpacity,
-  getActiveClipsAtTime,
   previewStackZIndex,
   resolveClipLayout,
   type CompositionClip,
@@ -31,7 +30,21 @@ export type CompositionPreviewProps = {
   stageClassName?: string
 }
 
+type StackedClip = CompositionClip & { layerId: string; zIndex: number }
+
+function isClipActive(clip: CompositionClip, currentTime: number): boolean {
+  return currentTime >= clip.start && currentTime < clip.end
+}
+
+/**
+ * Media clock for a clip. Outside its range, park at the in/out edge so the
+ * element stays decoded and ready for the next cut / crossfade.
+ */
 function mediaLocalTime(clip: CompositionClip, currentTime: number): number {
+  if (currentTime < clip.start) return clip.in
+  if (currentTime >= clip.end) {
+    return Math.max(clip.in, clip.out - 0.001)
+  }
   return Math.max(0, currentTime - clip.start + clip.in)
 }
 
@@ -65,7 +78,7 @@ function PreviewVideo({
   clip,
   src,
   currentTime,
-  isPlaying,
+  shouldPlay,
   zIndex,
   compositionWidth,
   compositionHeight,
@@ -74,7 +87,7 @@ function PreviewVideo({
   clip: CompositionClip
   src: string
   currentTime: number
-  isPlaying: boolean
+  shouldPlay: boolean
   zIndex: number
   compositionWidth: number
   compositionHeight: number
@@ -94,12 +107,12 @@ function PreviewVideo({
   useEffect(() => {
     const el = ref.current
     if (!el) return
-    if (isPlaying) {
+    if (shouldPlay) {
       void el.play().catch(() => undefined)
     } else {
       el.pause()
     }
-  }, [isPlaying, src])
+  }, [shouldPlay, src])
 
   return (
     <video
@@ -160,13 +173,13 @@ function PreviewAudio({
   clip,
   src,
   currentTime,
-  isPlaying,
+  shouldPlay,
   volume,
 }: {
   clip: CompositionClip
   src: string
   currentTime: number
-  isPlaying: boolean
+  shouldPlay: boolean
   volume: number
 }) {
   const ref = useRef<HTMLAudioElement>(null)
@@ -189,12 +202,12 @@ function PreviewAudio({
   useEffect(() => {
     const el = ref.current
     if (!el) return
-    if (isPlaying) {
+    if (shouldPlay) {
       void el.play().catch(() => undefined)
     } else {
       el.pause()
     }
-  }, [isPlaying, src])
+  }, [shouldPlay, src])
 
   return (
     <audio
@@ -207,11 +220,36 @@ function PreviewAudio({
   )
 }
 
+function collectStackedClips(
+  composition: CompositionDocument,
+  kind: "video" | "audio"
+): StackedClip[] {
+  const clips: StackedClip[] = []
+  for (const layer of composition.layers) {
+    if (layer.kind !== kind) continue
+    for (const clip of layer.clips) {
+      if (kind === "video" && clip.type !== "video" && clip.type !== "image") {
+        continue
+      }
+      if (kind === "audio" && clip.type !== "audio") continue
+      clips.push({
+        ...clip,
+        layerId: layer.id,
+        zIndex: layer.zIndex,
+      })
+    }
+  }
+  return clips.sort((a, b) => {
+    if (a.zIndex !== b.zIndex) return a.zIndex - b.zIndex
+    if (a.start !== b.start) return a.start - b.start
+    return a.id.localeCompare(b.id)
+  })
+}
+
 /**
- * Reusable frontend preview: consumes a composition JSON document and renders
- * every clip that is active at `currentTime` as its own React element.
- * Overlapping layers intentionally produce stacked elements; audio clips play
- * as hidden <audio> elements.
+ * Reusable frontend preview: keeps every visual/audio clip mounted so media
+ * stays decoded across cuts and crossfades. Inactive clips are paused at
+ * opacity 0 (parked at their in/out edge).
  */
 export function CompositionPreview({
   composition,
@@ -222,18 +260,14 @@ export function CompositionPreview({
   className,
   stageClassName,
 }: CompositionPreviewProps) {
-  const active = getActiveClipsAtTime(composition, currentTime)
   const allVisual = useMemo(
-    () =>
-      composition.layers.flatMap((layer) =>
-        layer.clips.filter((c) => c.type === "video" || c.type === "image")
-      ),
-    [composition.layers]
+    () => collectStackedClips(composition, "video"),
+    [composition]
   )
-  const visual = active.filter(
-    (clip) => clip.type === "video" || clip.type === "image"
+  const allAudio = useMemo(
+    () => collectStackedClips(composition, "audio"),
+    [composition]
   )
-  const audio = active.filter((clip) => clip.type === "audio")
 
   return (
     <div
@@ -245,54 +279,48 @@ export function CompositionPreview({
       data-composition-width={composition.width}
       data-composition-height={composition.height}
     >
-      {visual.length === 0 ? (
-        <div className="flex size-full flex-col items-center justify-center gap-2 bg-[radial-gradient(ellipse_at_center,oklch(0.22_0_0),oklch(0.12_0_0))]">
-          <div className="size-16 rounded-full border border-white/10 bg-white/5" />
-          <p className="px-4 text-center text-xs text-white/50">
-            {audio.length > 0 ? "Audio only at playhead" : "No clip at playhead"}
-          </p>
-        </div>
-      ) : (
-        visual.map((clip) => {
-          const src = resolveSrc(clip.path)
-          const opacity = compositionClipOpacity(clip, currentTime, allVisual)
-          const stackZ = previewStackZIndex(clip, visual)
-          if (clip.type === "image") {
-            return (
-              <PreviewImage
-                key={clip.id}
-                clip={clip}
-                src={src}
-                zIndex={stackZ}
-                compositionWidth={composition.width}
-                compositionHeight={composition.height}
-                opacity={opacity}
-              />
-            )
-          }
+      {allVisual.map((clip) => {
+        const src = resolveSrc(clip.path)
+        const activeNow = isClipActive(clip, currentTime)
+        const opacity = activeNow
+          ? compositionClipOpacity(clip, currentTime, allVisual)
+          : 0
+        const stackZ = previewStackZIndex(clip, allVisual)
+        if (clip.type === "image") {
           return (
-            <PreviewVideo
+            <PreviewImage
               key={clip.id}
               clip={clip}
               src={src}
-              currentTime={currentTime}
-              isPlaying={isPlaying}
               zIndex={stackZ}
               compositionWidth={composition.width}
               compositionHeight={composition.height}
               opacity={opacity}
             />
           )
-        })
-      )}
+        }
+        return (
+          <PreviewVideo
+            key={clip.id}
+            clip={clip}
+            src={src}
+            currentTime={currentTime}
+            shouldPlay={isPlaying && activeNow}
+            zIndex={stackZ}
+            compositionWidth={composition.width}
+            compositionHeight={composition.height}
+            opacity={opacity}
+          />
+        )
+      })}
 
-      {audio.map((clip) => (
+      {allAudio.map((clip) => (
         <PreviewAudio
           key={clip.id}
           clip={clip}
           src={resolveSrc(clip.path)}
           currentTime={currentTime}
-          isPlaying={isPlaying}
+          shouldPlay={isPlaying && isClipActive(clip, currentTime)}
           volume={volume}
         />
       ))}

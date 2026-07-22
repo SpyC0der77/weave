@@ -142,7 +142,10 @@ export function ClipLayoutOverlay({
   ]
 
   return (
-    <div ref={stageRef} className="pointer-events-none absolute inset-0 z-50">
+    <div
+      ref={stageRef}
+      className="pointer-events-none absolute inset-0 z-[10000] overflow-visible"
+    >
       <div
         className="pointer-events-auto absolute cursor-move border border-sky-400/90 shadow-[0_0_0_1px_rgba(0,0,0,0.35)]"
         style={{
