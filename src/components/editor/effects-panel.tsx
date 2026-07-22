@@ -1,5 +1,5 @@
-import type { ReactNode } from "react"
-import { Square } from "lucide-react"
+import { useState, type ReactNode } from "react"
+import { ChevronDown, Square } from "lucide-react"
 
 import {
   CLIP_EQ_LIMITS,
@@ -8,16 +8,23 @@ import {
   type CompositionClipEq,
 } from "@/composition"
 import { Button } from "@/components/ui/button"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Slider } from "@/components/ui/slider"
+import { Switch } from "@/components/ui/switch"
 import { cn } from "@/lib/utils"
 
 import { CIRCLE_MASK, NONE_MASK, type MaskType } from "./masks"
 import { FRAME_DURATION, snapToFrame } from "./timeline-snap"
 import {
+  DEFAULT_FADE_DURATION,
   transitionLabel,
   usesWipeDirection,
   WIPE_DIRECTIONS,
@@ -42,12 +49,48 @@ type EffectsPanelProps = {
   transition: SelectedTransition | null
   onMaskChange: (maskType: MaskType) => void
   onEqChange: (eq: CompositionClipEq | undefined) => void
+  onSetClipFades: (payload: {
+    clipId: string
+    fadeIn?: number
+    fadeOut?: number
+  }) => void
   onTransitionDurationChange: (fromClipId: string, duration: number) => void
   onTransitionDirectionChange: (
     fromClipId: string,
     direction: WipeDirection
   ) => void
   onRemoveTransition: (fromClipId: string) => void
+}
+
+function EffectsSection({
+  title,
+  defaultOpen = true,
+  headerAction,
+  contentClassName,
+  children,
+}: {
+  title: string
+  defaultOpen?: boolean
+  headerAction?: ReactNode
+  contentClassName?: string
+  children: ReactNode
+}) {
+  return (
+    <Collapsible defaultOpen={defaultOpen} className="space-y-2">
+      <div className="flex items-center gap-1">
+        <CollapsibleTrigger className="group/section flex min-w-0 flex-1 items-center gap-1.5 rounded-sm py-0.5 text-left outline-none hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring/30">
+          <ChevronDown className="size-3 shrink-0 -rotate-90 text-muted-foreground transition-transform group-data-panel-open/section:rotate-0" />
+          <h3 className="text-[0.625rem] font-medium tracking-wide text-muted-foreground uppercase">
+            {title}
+          </h3>
+        </CollapsibleTrigger>
+        {headerAction}
+      </div>
+      <CollapsibleContent className={cn(contentClassName)}>
+        {children}
+      </CollapsibleContent>
+    </Collapsible>
+  )
 }
 
 function MaskOption({
@@ -143,25 +186,16 @@ function TransitionEffects({
 
   return (
     <div className="space-y-4">
-      <section className="space-y-2">
-        <h3 className="text-[0.625rem] font-medium tracking-wide text-muted-foreground uppercase">
-          Transition
-        </h3>
+      <EffectsSection title="Transition">
         <p className="text-[0.6875rem] font-medium">
           {transitionLabel(transition.type)}
         </p>
         <p className="text-[0.625rem] text-muted-foreground">
           {transition.fromName} → {transition.toName}
         </p>
-      </section>
+      </EffectsSection>
 
-      <section className="space-y-2">
-        <Label
-          htmlFor="transition-duration"
-          className="text-[0.625rem] font-medium tracking-wide text-muted-foreground uppercase"
-        >
-          Duration
-        </Label>
+      <EffectsSection title="Duration" contentClassName="space-y-2">
         <div className="flex items-center gap-2">
           <Input
             id="transition-duration"
@@ -196,16 +230,10 @@ function TransitionEffects({
           }
           format={(n) => `${n.toFixed(2)}s`}
         />
-      </section>
+      </EffectsSection>
 
       {showDirection ? (
-        <section className="space-y-2">
-          <Label
-            htmlFor="transition-direction"
-            className="text-[0.625rem] font-medium tracking-wide text-muted-foreground uppercase"
-          >
-            Direction
-          </Label>
+        <EffectsSection title="Direction">
           <select
             id="transition-direction"
             className="h-7 w-full rounded-md border border-input bg-input/20 px-2 text-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
@@ -223,7 +251,7 @@ function TransitionEffects({
               </option>
             ))}
           </select>
-        </section>
+        </EffectsSection>
       ) : null}
 
       <Button
@@ -239,20 +267,169 @@ function TransitionEffects({
   )
 }
 
+function FadeRow({
+  id,
+  label,
+  enabled,
+  duration,
+  onEnabledChange,
+  onDurationChange,
+}: {
+  id: string
+  label: string
+  enabled: boolean
+  duration: number
+  onEnabledChange: (enabled: boolean) => void
+  onDurationChange: (duration: number) => void
+}) {
+  return (
+    <div
+      className={cn(
+        "rounded-lg border border-sidebar-border bg-sidebar-accent/20 px-2.5 py-2",
+        enabled && "bg-sidebar-accent/40"
+      )}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <Label htmlFor={id} className="text-[0.6875rem] font-medium">
+          {label}
+        </Label>
+        <Switch
+          id={id}
+          checked={enabled}
+          onCheckedChange={onEnabledChange}
+          size="sm"
+        />
+      </div>
+      <div
+        className={cn(
+          "mt-2 flex items-center gap-2",
+          !enabled && "pointer-events-none opacity-40"
+        )}
+      >
+        <Input
+          id={`${id}-duration`}
+          type="number"
+          min={FRAME_DURATION}
+          step={FRAME_DURATION}
+          disabled={!enabled}
+          value={duration}
+          aria-label={`${label} duration in seconds`}
+          className="h-7 flex-1 font-mono text-xs"
+          onChange={(e) => {
+            const next = snapToFrame(Number(e.target.value))
+            if (!Number.isFinite(next) || next < FRAME_DURATION) return
+            onDurationChange(next)
+          }}
+        />
+        <span className="shrink-0 text-[0.625rem] text-muted-foreground">
+          sec
+        </span>
+      </div>
+    </div>
+  )
+}
+
+function ClipFadeControls({
+  clip,
+  onSetClipFades,
+}: {
+  clip: TimelineClip
+  onSetClipFades: (payload: {
+    clipId: string
+    fadeIn?: number
+    fadeOut?: number
+  }) => void
+}) {
+  const fadeInEnabled = (clip.fadeIn ?? 0) > 0
+  const fadeOutEnabled = (clip.fadeOut ?? 0) > 0
+  const [fadeInDuration, setFadeInDuration] = useState(
+    fadeInEnabled ? clip.fadeIn! : DEFAULT_FADE_DURATION
+  )
+  const [fadeOutDuration, setFadeOutDuration] = useState(
+    fadeOutEnabled ? clip.fadeOut! : DEFAULT_FADE_DURATION
+  )
+
+  return (
+    <div className="grid gap-2">
+      <FadeRow
+        id="fade-in"
+        label="Fade in"
+        enabled={fadeInEnabled}
+        duration={fadeInEnabled ? clip.fadeIn! : fadeInDuration}
+        onEnabledChange={(enabled) => {
+          onSetClipFades({
+            clipId: clip.id,
+            fadeIn: enabled ? fadeInDuration : 0,
+            fadeOut: clip.fadeOut,
+          })
+        }}
+        onDurationChange={(duration) => {
+          setFadeInDuration(duration)
+          if (!fadeInEnabled) return
+          onSetClipFades({
+            clipId: clip.id,
+            fadeIn: duration,
+            fadeOut: clip.fadeOut,
+          })
+        }}
+      />
+      <FadeRow
+        id="fade-out"
+        label="Fade out"
+        enabled={fadeOutEnabled}
+        duration={fadeOutEnabled ? clip.fadeOut! : fadeOutDuration}
+        onEnabledChange={(enabled) => {
+          onSetClipFades({
+            clipId: clip.id,
+            fadeIn: clip.fadeIn,
+            fadeOut: enabled ? fadeOutDuration : 0,
+          })
+        }}
+        onDurationChange={(duration) => {
+          setFadeOutDuration(duration)
+          if (!fadeOutEnabled) return
+          onSetClipFades({
+            clipId: clip.id,
+            fadeIn: clip.fadeIn,
+            fadeOut: duration,
+          })
+        }}
+      />
+    </div>
+  )
+}
+
 function ClipEffects({
   clip,
   onMaskChange,
   onEqChange,
+  onSetClipFades,
 }: {
   clip: TimelineClip | null
   onMaskChange: (maskType: MaskType) => void
   onEqChange: (eq: CompositionClipEq | undefined) => void
+  onSetClipFades: (payload: {
+    clipId: string
+    fadeIn?: number
+    fadeOut?: number
+  }) => void
 }) {
   const canEdit = clip != null && clip.type !== "audio"
+
+  if (!canEdit) {
+    return (
+      <p className="text-[0.6875rem] text-muted-foreground">
+        {clip?.type === "audio"
+          ? "Effects apply to video and image clips only."
+          : "Select a video or image clip to edit effects."}
+      </p>
+    )
+  }
+
   const maskValue: MaskType =
-    canEdit && clip.mask?.type === "circle" ? "circle" : "none"
-  const eq = resolveClipEq(clip?.eq)
-  const eqIsDefault = isDefaultClipEq(clip?.eq)
+    clip.mask?.type === "circle" ? "circle" : "none"
+  const eq = resolveClipEq(clip.eq)
+  const eqIsDefault = isDefaultClipEq(clip.eq)
 
   function patchEq(partial: Partial<CompositionClipEq>) {
     const next = resolveClipEq({ ...eq, ...partial })
@@ -270,46 +447,42 @@ function ClipEffects({
 
   return (
     <div className="space-y-5">
-      <section className="space-y-2">
-        <h3 className="text-[0.625rem] font-medium tracking-wide text-muted-foreground uppercase">
-          Mask
-        </h3>
-        {!canEdit ? (
-          <p className="text-[0.625rem] text-muted-foreground">
-            {clip?.type === "audio"
-              ? "Effects apply to video and image clips only."
-              : "Select a video or image clip to edit effects."}
-          </p>
-        ) : (
-          <RadioGroup
-            value={maskValue}
-            onValueChange={(value) => onMaskChange(value as MaskType)}
-            className="gap-2"
-          >
-            <MaskOption
-              value={NONE_MASK.type}
-              label={NONE_MASK.label}
-              description={NONE_MASK.description}
-              icon={<Square className="size-4 text-muted-foreground" />}
-            />
-            <MaskOption
-              value={CIRCLE_MASK.type}
-              label={CIRCLE_MASK.label}
-              description={CIRCLE_MASK.description}
-              icon={
-                <div className="size-5 overflow-hidden rounded-full bg-[linear-gradient(135deg,oklch(0.55_0.12_250),oklch(0.55_0.1_320))]" />
-              }
-            />
-          </RadioGroup>
-        )}
-      </section>
+      <EffectsSection title="Fade" contentClassName="space-y-2">
+        <ClipFadeControls
+          key={clip.id}
+          clip={clip}
+          onSetClipFades={onSetClipFades}
+        />
+      </EffectsSection>
 
-      <section className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-[0.625rem] font-medium tracking-wide text-muted-foreground uppercase">
-            Equalizer
-          </h3>
-          {canEdit && !eqIsDefault ? (
+      <EffectsSection title="Mask" contentClassName="space-y-2">
+        <RadioGroup
+          value={maskValue}
+          onValueChange={(value) => onMaskChange(value as MaskType)}
+          className="gap-2"
+        >
+          <MaskOption
+            value={NONE_MASK.type}
+            label={NONE_MASK.label}
+            description={NONE_MASK.description}
+            icon={<Square className="size-4 text-muted-foreground" />}
+          />
+          <MaskOption
+            value={CIRCLE_MASK.type}
+            label={CIRCLE_MASK.label}
+            description={CIRCLE_MASK.description}
+            icon={
+              <div className="size-5 overflow-hidden rounded-full bg-[linear-gradient(135deg,oklch(0.55_0.12_250),oklch(0.55_0.1_320))]" />
+            }
+          />
+        </RadioGroup>
+      </EffectsSection>
+
+      <EffectsSection
+        title="Equalizer"
+        contentClassName="space-y-3"
+        headerAction={
+          !eqIsDefault ? (
             <Button
               type="button"
               variant="ghost"
@@ -319,53 +492,48 @@ function ClipEffects({
             >
               Reset
             </Button>
-          ) : null}
-        </div>
-        {!canEdit ? (
+          ) : null
+        }
+      >
+        <div className="space-y-3">
+          <EqSliderRow
+            label="Contrast"
+            value={eq.contrast}
+            min={CLIP_EQ_LIMITS.contrast.min}
+            max={CLIP_EQ_LIMITS.contrast.max}
+            step={CLIP_EQ_LIMITS.contrast.step}
+            onChange={(contrast) => patchEq({ contrast })}
+          />
+          <EqSliderRow
+            label="Brightness"
+            value={eq.brightness}
+            min={CLIP_EQ_LIMITS.brightness.min}
+            max={CLIP_EQ_LIMITS.brightness.max}
+            step={CLIP_EQ_LIMITS.brightness.step}
+            onChange={(brightness) => patchEq({ brightness })}
+          />
+          <EqSliderRow
+            label="Saturation"
+            value={eq.saturation}
+            min={CLIP_EQ_LIMITS.saturation.min}
+            max={CLIP_EQ_LIMITS.saturation.max}
+            step={CLIP_EQ_LIMITS.saturation.step}
+            onChange={(saturation) => patchEq({ saturation })}
+          />
+          <EqSliderRow
+            label="Gamma"
+            value={eq.gamma}
+            min={CLIP_EQ_LIMITS.gamma.min}
+            max={CLIP_EQ_LIMITS.gamma.max}
+            step={CLIP_EQ_LIMITS.gamma.step}
+            onChange={(gamma) => patchEq({ gamma })}
+          />
           <p className="text-[0.625rem] text-muted-foreground">
-            Select a video or image clip to adjust color.
+            Matches FFmpeg <code className="text-[0.6rem]">eq</code> in the
+            final render. Preview uses SVG filters.
           </p>
-        ) : (
-          <div className="space-y-3">
-            <EqSliderRow
-              label="Contrast"
-              value={eq.contrast}
-              min={CLIP_EQ_LIMITS.contrast.min}
-              max={CLIP_EQ_LIMITS.contrast.max}
-              step={CLIP_EQ_LIMITS.contrast.step}
-              onChange={(contrast) => patchEq({ contrast })}
-            />
-            <EqSliderRow
-              label="Brightness"
-              value={eq.brightness}
-              min={CLIP_EQ_LIMITS.brightness.min}
-              max={CLIP_EQ_LIMITS.brightness.max}
-              step={CLIP_EQ_LIMITS.brightness.step}
-              onChange={(brightness) => patchEq({ brightness })}
-            />
-            <EqSliderRow
-              label="Saturation"
-              value={eq.saturation}
-              min={CLIP_EQ_LIMITS.saturation.min}
-              max={CLIP_EQ_LIMITS.saturation.max}
-              step={CLIP_EQ_LIMITS.saturation.step}
-              onChange={(saturation) => patchEq({ saturation })}
-            />
-            <EqSliderRow
-              label="Gamma"
-              value={eq.gamma}
-              min={CLIP_EQ_LIMITS.gamma.min}
-              max={CLIP_EQ_LIMITS.gamma.max}
-              step={CLIP_EQ_LIMITS.gamma.step}
-              onChange={(gamma) => patchEq({ gamma })}
-            />
-            <p className="text-[0.625rem] text-muted-foreground">
-              Matches FFmpeg <code className="text-[0.6rem]">eq</code> in the
-              final render. Preview uses SVG filters.
-            </p>
-          </div>
-        )}
-      </section>
+        </div>
+      </EffectsSection>
     </div>
   )
 }
@@ -375,6 +543,7 @@ export function EffectsPanel({
   transition,
   onMaskChange,
   onEqChange,
+  onSetClipFades,
   onTransitionDurationChange,
   onTransitionDirectionChange,
   onRemoveTransition,
@@ -410,6 +579,7 @@ export function EffectsPanel({
               clip={clip}
               onMaskChange={onMaskChange}
               onEqChange={onEqChange}
+              onSetClipFades={onSetClipFades}
             />
           )}
         </div>

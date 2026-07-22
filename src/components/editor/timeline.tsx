@@ -10,8 +10,6 @@ import {
 import { Scissors, Trash2, ZoomIn, ZoomOut } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
-import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import {
@@ -24,9 +22,8 @@ import { cn } from "@/lib/utils"
 
 import { resolveLeftTrim, resolveRightTrim } from "./clip-placement"
 import { TransitionOverlapControl } from "./crossfade-overlap-control"
-import { snapClipStart, snapToFrame, FRAME_DURATION } from "./timeline-snap"
+import { snapClipStart, snapToFrame } from "./timeline-snap"
 import {
-  DEFAULT_FADE_DURATION,
   findTransitionJunction,
   getTransitionDragPayload,
   isTransitionDrag,
@@ -71,11 +68,6 @@ type TimelineProps = {
     mediaIn: number
   }) => void
   onDeleteClip: (clipId: string) => void
-  onSetClipFades: (payload: {
-    clipId: string
-    fadeIn?: number
-    fadeOut?: number
-  }) => void
   constrainPlacement: (payload: {
     clipId?: string
     trackId: string
@@ -130,7 +122,6 @@ export function Timeline({
   onMoveClip,
   onTrimClip,
   onDeleteClip,
-  onSetClipFades,
   constrainPlacement,
 }: TimelineProps) {
   const trackAreaRef = useRef<HTMLDivElement>(null)
@@ -143,15 +134,6 @@ export function Timeline({
   } | null>(null)
   const [drag, setDrag] = useState<DragState | null>(null)
   const [preview, setPreview] = useState<ClipPreview | null>(null)
-  const [fadeDuration, setFadeDuration] = useState(DEFAULT_FADE_DURATION)
-
-  const selectedClip = useMemo(
-    () => clips.find((c) => c.id === selectedClipId) ?? null,
-    [clips, selectedClipId]
-  )
-  const canFadeSelected =
-    !!selectedClip &&
-    (selectedClip.type === "video" || selectedClip.type === "image")
 
   const dragRef = useRef(drag)
   const previewRef = useRef(preview)
@@ -500,73 +482,9 @@ export function Timeline({
   return (
     <div className="flex h-full min-h-0 flex-col border-t border-border bg-background">
       <div className="flex h-8 shrink-0 items-center gap-1.5 border-b border-border px-2">
-        <span className="text-xs font-medium text-muted-foreground">
+        <span className="mr-auto text-xs font-medium text-muted-foreground">
           Timeline
         </span>
-        <label
-          className={cn(
-            "ml-2 flex items-center gap-1.5 text-[0.625rem] text-muted-foreground",
-            !canFadeSelected && "opacity-40"
-          )}
-        >
-          <Checkbox
-            checked={canFadeSelected && (selectedClip?.fadeIn ?? 0) > 0}
-            disabled={!canFadeSelected}
-            onCheckedChange={(checked) => {
-              if (!selectedClip || !canFadeSelected) return
-              onSetClipFades({
-                clipId: selectedClip.id,
-                fadeIn: checked ? fadeDuration : 0,
-                fadeOut: selectedClip.fadeOut,
-              })
-            }}
-          />
-          Fade in
-        </label>
-        <label
-          className={cn(
-            "flex items-center gap-1.5 text-[0.625rem] text-muted-foreground",
-            !canFadeSelected && "opacity-40"
-          )}
-        >
-          <Checkbox
-            checked={canFadeSelected && (selectedClip?.fadeOut ?? 0) > 0}
-            disabled={!canFadeSelected}
-            onCheckedChange={(checked) => {
-              if (!selectedClip || !canFadeSelected) return
-              onSetClipFades({
-                clipId: selectedClip.id,
-                fadeIn: selectedClip.fadeIn,
-                fadeOut: checked ? fadeDuration : 0,
-              })
-            }}
-          />
-          Fade out
-        </label>
-        <Input
-          type="number"
-          min={FRAME_DURATION}
-          step={FRAME_DURATION}
-          disabled={!canFadeSelected}
-          value={fadeDuration}
-          title="Fade duration (seconds)"
-          aria-label="Fade duration in seconds"
-          className="h-6 w-14 px-1.5 font-mono text-[0.625rem]"
-          onChange={(e) => {
-            const next = snapToFrame(Number(e.target.value))
-            if (!Number.isFinite(next) || next < FRAME_DURATION) return
-            setFadeDuration(next)
-            if (!selectedClip || !canFadeSelected) return
-            onSetClipFades({
-              clipId: selectedClip.id,
-              fadeIn:
-                (selectedClip.fadeIn ?? 0) > 0 ? next : selectedClip.fadeIn,
-              fadeOut:
-                (selectedClip.fadeOut ?? 0) > 0 ? next : selectedClip.fadeOut,
-            })
-          }}
-        />
-        <span className="mr-auto text-[0.625rem] text-muted-foreground">s</span>
         <Tooltip>
           <TooltipTrigger
             render={

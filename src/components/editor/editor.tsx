@@ -795,6 +795,7 @@ export function Editor() {
                   transition={selectedTransition}
                   onMaskChange={handleMaskRadioChange}
                   onEqChange={handleEqChange}
+                  onSetClipFades={handleSetClipFades}
                   onTransitionDurationChange={(fromClipId, duration) =>
                     handleUpdateTransitionDuration({ fromClipId, duration })
                   }
@@ -832,7 +833,6 @@ export function Editor() {
               onMoveClip={handleMoveClip}
               onTrimClip={handleTrimClip}
               onDeleteClip={handleDeleteClip}
-              onSetClipFades={handleSetClipFades}
               constrainPlacement={constrainPlacement}
             />
           </ResizablePanel>
