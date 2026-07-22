@@ -18,7 +18,7 @@ import {
   buildCompositionDocument,
   downloadCompositionJson,
 } from "./build-composition"
-import { fittedLayout, scaleLayout, squareLayoutForCircleMask } from "./clip-layout"
+import { fittedLayout, restoreLayoutFromAspect, scaleLayout, squareLayoutForCircleMask, clampLayout } from "./clip-layout"
 import { resolveNonOverlappingStart } from "./clip-placement"
 import { EditorSettingsDialog } from "./editor-settings-dialog"
 import { EditorToolbar } from "./editor-toolbar"
@@ -406,22 +406,23 @@ export function Editor() {
       if (!clipId) return
       const clip = clips.find((c) => c.id === clipId)
       if (!clip || clip.type === "audio") return
+      const sourceAspect =
+        clip.sourceWidth && clip.sourceHeight
+          ? clip.sourceWidth / clip.sourceHeight
+          : resolution.width / resolution.height
+
       setClips((prev) =>
         prev.map((c) => {
           if (c.id !== clipId) return c
           if (mask) {
             const baseLayout =
               c.layout ??
-              fittedLayout(
-                resolution.width,
-                resolution.height,
-                c.sourceWidth && c.sourceHeight
-                  ? c.sourceWidth / c.sourceHeight
-                  : resolution.width / resolution.height
-              )
+              fittedLayout(resolution.width, resolution.height, sourceAspect)
             return {
               ...c,
               mask,
+              // Keep the pre-mask rect so "None" can restore it exactly.
+              layoutBeforeMask: c.layoutBeforeMask ?? { ...baseLayout },
               layout: {
                 ...squareLayoutForCircleMask(
                   baseLayout,
@@ -432,8 +433,47 @@ export function Editor() {
               },
             }
           }
-          const next = { ...c }
+
+          const restored = (() => {
+            if (c.layoutBeforeMask && c.layout) {
+              const prev = c.layoutBeforeMask
+              const cx = c.layout.x + c.layout.width / 2
+              const cy = c.layout.y + c.layout.height / 2
+              const aspect =
+                prev.width / Math.max(1, prev.height) || sourceAspect
+              return clampLayout(
+                {
+                  ...prev,
+                  x: cx - prev.width / 2,
+                  y: cy - prev.height / 2,
+                  fit: "contain",
+                },
+                resolution.width,
+                resolution.height,
+                aspect
+              )
+            }
+            if (c.layout) {
+              return restoreLayoutFromAspect(
+                c.layout,
+                sourceAspect,
+                resolution.width,
+                resolution.height
+              )
+            }
+            return fittedLayout(
+              resolution.width,
+              resolution.height,
+              sourceAspect
+            )
+          })()
+
+          const next = {
+            ...c,
+            layout: restored,
+          }
           delete next.mask
+          delete next.layoutBeforeMask
           return next
         })
       )

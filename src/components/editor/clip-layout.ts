@@ -212,3 +212,44 @@ export function squareLayoutForCircleMask(
     1
   )
 }
+
+/**
+ * Rebuild a layout at the current center using the source aspect ratio.
+ * Uses the square's side as the shorter edge of the restored rect.
+ */
+export function restoreLayoutFromAspect(
+  layout: ClipLayout,
+  aspectRatio: number,
+  compositionWidth: number,
+  compositionHeight: number
+): ClipLayout {
+  const aspect =
+    aspectRatio > 0 ? aspectRatio : layout.width / Math.max(1, layout.height)
+  const side = Math.max(layout.width, layout.height)
+  const cx = layout.x + layout.width / 2
+  const cy = layout.y + layout.height / 2
+
+  let width: number
+  let height: number
+  if (aspect >= 1) {
+    height = side
+    width = height * aspect
+  } else {
+    width = side
+    height = width / aspect
+  }
+
+  return clampLayout(
+    {
+      ...layout,
+      x: cx - width / 2,
+      y: cy - height / 2,
+      width,
+      height,
+      fit: "contain",
+    },
+    compositionWidth,
+    compositionHeight,
+    aspect
+  )
+}

@@ -56,6 +56,11 @@ export type TimelineClip = {
   transitionOut?: ClipTransitionOut
   /** Optional shape mask (e.g. circle PiP) */
   mask?: CompositionClipMask
+  /**
+   * Layout captured before a circle mask squared the box.
+   * Editor-only — not written to composition JSON.
+   */
+  layoutBeforeMask?: ClipLayout
 }
 
 export type TimelineTrack = {
