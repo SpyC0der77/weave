@@ -1,3 +1,4 @@
+import { useRef } from "react"
 import {
   Clapperboard,
   Download,
@@ -5,6 +6,7 @@ import {
   Redo2,
   Settings,
   Undo2,
+  Upload,
 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -22,6 +24,7 @@ type EditorToolbarProps = {
   resolution: ViewportResolution
   rendering?: boolean
   onOpenSettings: () => void
+  onImport: (file: File) => void
   onExport: () => void
   onRender: () => void
 }
@@ -31,9 +34,12 @@ export function EditorToolbar({
   resolution,
   rendering = false,
   onOpenSettings,
+  onImport,
   onExport,
   onRender,
 }: EditorToolbarProps) {
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
   return (
     <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-background px-3">
       <div className="flex min-w-0 items-center gap-2">
@@ -80,6 +86,27 @@ export function EditorToolbar({
           </TooltipTrigger>
           <TooltipContent>Settings</TooltipContent>
         </Tooltip>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="application/json,.json"
+          className="sr-only"
+          onChange={(event) => {
+            const file = event.target.files?.[0]
+            event.target.value = ""
+            if (file) onImport(file)
+          }}
+        />
+        <Button
+          size="sm"
+          variant="outline"
+          className="gap-1.5"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={rendering}
+        >
+          <Upload data-icon="inline-start" />
+          Import JSON
+        </Button>
         <Button
           size="sm"
           variant="outline"

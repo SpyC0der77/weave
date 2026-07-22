@@ -22,6 +22,8 @@ import { requestCompositionRender } from "@/lib/render-api"
 import {
   buildCompositionDocument,
   downloadCompositionJson,
+  readCompositionFile,
+  timelineFromComposition,
 } from "./build-composition"
 import { fittedLayout, restoreLayoutFromAspect, scaleLayout, squareLayoutForCircleMask, clampLayout } from "./clip-layout"
 import { resolveNonOverlappingStart } from "./clip-placement"
@@ -682,6 +684,56 @@ export function Editor() {
     }
   }, [clips.length, composition, rendering])
 
+  const handleImportComposition = useCallback(
+    async (file: File) => {
+      if (rendering) return
+      const toastId = toast.loading(`Importing ${file.name}…`)
+      try {
+        const document = await readCompositionFile(file)
+        const imported = timelineFromComposition(
+          document,
+          mediaItems,
+          TRACKS
+        )
+        previousResolutionRef.current = imported.resolution
+        setResolution(imported.resolution)
+        setClips(reconcileTransitions(imported.clips))
+        setSelectedClipId(null)
+        setSelectedTransitionId(null)
+        setIsPlaying(false)
+        setCurrentTime(0)
+
+        const clipCount = imported.clips.length
+        const descriptionParts: string[] = []
+        if (imported.missingPaths.length > 0) {
+          descriptionParts.push(
+            `Missing media: ${imported.missingPaths.join(", ")}`
+          )
+        }
+        if (imported.warnings.length > 0) {
+          descriptionParts.push(imported.warnings.slice(0, 3).join(" · "))
+        }
+
+        toast.success(
+          `Imported ${clipCount} clip${clipCount === 1 ? "" : "s"}`,
+          {
+            id: toastId,
+            description:
+              descriptionParts.length > 0
+                ? descriptionParts.join(" · ")
+                : `${imported.resolution.width}×${imported.resolution.height}`,
+          }
+        )
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "Could not import composition",
+          { id: toastId }
+        )
+      }
+    },
+    [mediaItems, rendering]
+  )
+
   return (
     <TooltipProvider>
       <div className="flex h-svh flex-col overflow-hidden bg-background text-foreground">
@@ -690,6 +742,7 @@ export function Editor() {
           resolution={resolution}
           rendering={rendering}
           onOpenSettings={() => setSettingsOpen(true)}
+          onImport={(file) => void handleImportComposition(file)}
           onExport={() => downloadCompositionJson(composition)}
           onRender={() => void handleRender()}
         />
