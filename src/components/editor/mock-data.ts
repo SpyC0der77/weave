@@ -9,26 +9,14 @@ export const TRACKS = [
 
 export const MIN_TIMELINE_DURATION = 20
 
-const VIDEO_COLORS = [
-  "oklch(0.55 0.12 250)",
-  "oklch(0.55 0.12 200)",
-  "oklch(0.52 0.1 280)",
-]
-const AUDIO_COLORS = [
-  "oklch(0.55 0.1 320)",
-  "oklch(0.58 0.12 50)",
-  "oklch(0.55 0.1 30)",
-]
-const IMAGE_COLORS = ["oklch(0.58 0.14 145)", "oklch(0.55 0.12 160)"]
+const CLIP_COLORS: Record<MediaType, string> = {
+  video: "oklch(0.55 0.12 250)",
+  audio: "oklch(0.55 0.1 320)",
+  image: "oklch(0.58 0.14 145)",
+}
 
-export function clipColorFor(type: MediaType, index: number): string {
-  const palette =
-    type === "audio"
-      ? AUDIO_COLORS
-      : type === "image"
-        ? IMAGE_COLORS
-        : VIDEO_COLORS
-  return palette[index % palette.length]
+export function clipColorFor(type: MediaType): string {
+  return CLIP_COLORS[type]
 }
 
 export function clipDisplayName(fileName: string): string {

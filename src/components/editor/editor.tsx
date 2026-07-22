@@ -187,7 +187,7 @@ export function Editor() {
         duration: media.duration,
         mediaIn: 0,
         sourceDuration: media.duration,
-        color: clipColorFor(media.type, clips.length),
+        color: clipColorFor(media.type),
       }
 
       setClips((prev) => [...prev, clip])
