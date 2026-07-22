@@ -147,6 +147,47 @@ export function effectiveCompositionFades(
   return { fadeIn, fadeOut }
 }
 
+/**
+ * Audio fade durations. Unlike visual crossfade (incoming alpha only), audio
+ * fades both sides of any overlapping transition so levels don't stack.
+ */
+export function effectiveAudioFades(
+  clip: CompositionClip,
+  siblings: CompositionClip[]
+): { fadeIn: number; fadeOut: number } {
+  let fadeIn = clip.fadeIn ?? 0
+  let fadeOut = clip.fadeOut ?? 0
+  const incoming = siblings.find((c) => c.transitionOut?.toClipId === clip.id)
+  if (incoming?.transitionOut && incoming.transitionOut.duration > 0) {
+    fadeIn = Math.max(fadeIn, incoming.transitionOut.duration)
+  }
+  if (clip.transitionOut && clip.transitionOut.duration > 0) {
+    fadeOut = Math.max(fadeOut, clip.transitionOut.duration)
+  }
+  return { fadeIn, fadeOut }
+}
+
+/** Linear gain 0–1 at `currentTime` from audio fades / transition overlaps. */
+export function compositionClipAudioGain(
+  clip: CompositionClip,
+  currentTime: number,
+  siblings: CompositionClip[]
+): number {
+  const dur = compositionClipDuration(clip)
+  if (dur <= 0) return 0
+  const t = currentTime - clip.start
+  if (t < 0 || t >= dur) return 0
+  const { fadeIn, fadeOut } = effectiveAudioFades(clip, siblings)
+  let gain = 1
+  if (fadeIn > 0 && t < fadeIn) {
+    gain = Math.min(gain, t / fadeIn)
+  }
+  if (fadeOut > 0 && t > dur - fadeOut) {
+    gain = Math.min(gain, (dur - t) / fadeOut)
+  }
+  return Math.min(1, Math.max(0, gain))
+}
+
 /** Transition that reveals this clip (incoming side). */
 export function incomingTransitionFor(
   clip: CompositionClip,

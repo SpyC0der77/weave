@@ -3,8 +3,9 @@
  * Translate a Weave composition JSON into a single ffmpeg filter graph.
  *
  * Logical layers are still built separately in code (video bottom→top by
- * zIndex, audio mixed together), but everything renders in one ffmpeg pass
- * to final.mp4 — no intermediate layer files.
+ * zIndex; video-embedded audio + audio-layer clips mixed together), but
+ * everything renders in one ffmpeg pass to final.mp4 — no intermediate
+ * layer files.
  *
  * Usage:
  *   node scripts/translate-composition.mjs path/to/composition.json
@@ -14,7 +15,7 @@
  * Requires ffmpeg on PATH.
  */
 
-import { spawn } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import {
   mkdirSync,
   readFileSync,
@@ -226,6 +227,23 @@ function effectiveFades(clip, siblings) {
   return { fadeIn, fadeOut }
 }
 
+/**
+ * Audio fades: boost both sides of any overlapping transition so levels
+ * don't stack during crossfade / wipe / iris overlaps.
+ */
+function effectiveAudioFades(clip, siblings) {
+  let fadeIn = Number(clip.fadeIn) > 0 ? Number(clip.fadeIn) : 0
+  let fadeOut = Number(clip.fadeOut) > 0 ? Number(clip.fadeOut) : 0
+  const incoming = siblings.find((c) => c.transitionOut?.toClipId === clip.id)
+  if (incoming?.transitionOut?.duration > 0) {
+    fadeIn = Math.max(fadeIn, Number(incoming.transitionOut.duration))
+  }
+  if (clip.transitionOut?.duration > 0) {
+    fadeOut = Math.max(fadeOut, Number(clip.transitionOut.duration))
+  }
+  return { fadeIn, fadeOut }
+}
+
 /** Clip-local alpha fades (before setpts places the clip on the timeline). */
 function buildFadeFilter(clipDur, fadeIn, fadeOut) {
   const parts = []
@@ -239,6 +257,65 @@ function buildFadeFilter(clipDur, fadeIn, fadeOut) {
     parts.push(`fade=t=out:st=${ffFloat(st)}:d=${ffFloat(outDur)}:alpha=1`)
   }
   return parts.join(",")
+}
+
+/** Clip-local audio fades (before adelay places the clip on the timeline). */
+function buildAudioFadeFilter(clipDur, fadeIn, fadeOut) {
+  const parts = []
+  const inDur = Math.min(fadeIn, clipDur)
+  const outDur = Math.min(fadeOut, clipDur)
+  if (inDur > 0.001) {
+    parts.push(`afade=t=in:st=0:d=${ffFloat(inDur)}`)
+  }
+  if (outDur > 0.001) {
+    const st = Math.max(0, clipDur - outDur)
+    parts.push(`afade=t=out:st=${ffFloat(st)}:d=${ffFloat(outDur)}`)
+  }
+  return parts.join(",")
+}
+
+/** True when the media file has at least one audio stream. */
+function mediaHasAudio(mediaPath) {
+  const result = spawnSync(
+    "ffprobe",
+    [
+      "-v",
+      "error",
+      "-select_streams",
+      "a:0",
+      "-show_entries",
+      "stream=codec_type",
+      "-of",
+      "csv=p=0",
+      mediaPath,
+    ],
+    { encoding: "utf8" }
+  )
+  if (result.status !== 0) return false
+  return String(result.stdout ?? "").trim().length > 0
+}
+
+function pushPreparedAudio({
+  filterParts,
+  preparedAudioLabels,
+  inputIndex,
+  clipDur,
+  clipStart,
+  fadeIn,
+  fadeOut,
+}) {
+  const delayMs = Math.max(0, Math.round(clipStart * 1000))
+  const afadeFilter = buildAudioFadeFilter(clipDur, fadeIn, fadeOut)
+  const label = `ac${preparedAudioLabels.length}`
+  filterParts.push(
+    `[${inputIndex}:a]` +
+      `aformat=sample_rates=${SAMPLE_RATE}:channel_layouts=stereo,` +
+      `asetpts=PTS-STARTPTS` +
+      (afadeFilter ? `,${afadeFilter}` : "") +
+      `,adelay=${delayMs}|${delayMs}` +
+      `[${label}]`
+  )
+  preparedAudioLabels.push(label)
 }
 
 /**
@@ -353,8 +430,8 @@ function effectiveDuration(doc) {
 
 /**
  * Build one ffmpeg job: black base + all video clips overlaid by layer zIndex
- * (low → high) + all audio clips delayed/mixed. Gaps show layers beneath
- * (or black), same as stacking transparent layer files.
+ * (low → high) + video-embedded audio and audio-layer clips delayed/mixed.
+ * Gaps show layers beneath (or black), same as stacking transparent layer files.
  */
 function buildSinglePassJob(doc, mediaRoot, outPath) {
   validateComposition(doc)
@@ -385,6 +462,10 @@ function buildSinglePassJob(doc, mediaRoot, outPath) {
   const audioClips = audioLayers.flatMap((layer) =>
     layer.clips.map((clip) => ({ clip, layerId: layer.id, zIndex: layer.zIndex }))
   )
+  const allAudioSiblingClips = [
+    ...allVisualClips.filter((c) => c.type === "video"),
+    ...audioClips.map(({ clip }) => clip),
+  ]
 
   const args = [...ffmpegBaseArgs()]
   const filterParts = []
@@ -409,6 +490,7 @@ function buildSinglePassJob(doc, mediaRoot, outPath) {
 
   // --- Video clips as inputs + prep filters ---
   const preparedVideoLabels = []
+  const preparedAudioLabels = []
 
   for (const { clip } of videoClips) {
     const inputIndex = nextInput++
@@ -448,6 +530,20 @@ function buildSinglePassJob(doc, mediaRoot, outPath) {
         `[${label}]`
     )
     preparedVideoLabels.push({ label, x: layout.x, y: layout.y })
+
+    // Mix embedded video audio (same input) with transition-aware afades.
+    if (clip.type === "video" && mediaHasAudio(mediaPath)) {
+      const audioFades = effectiveAudioFades(clip, allVisualClips)
+      pushPreparedAudio({
+        filterParts,
+        preparedAudioLabels,
+        inputIndex,
+        clipDur,
+        clipStart: clip.start,
+        fadeIn: audioFades.fadeIn,
+        fadeOut: audioFades.fadeOut,
+      })
+    }
   }
 
   // Overlay video bottom → top (already ordered by layer zIndex then start)
@@ -465,11 +561,10 @@ function buildSinglePassJob(doc, mediaRoot, outPath) {
     })
   }
 
-  // --- Audio clips as inputs + delay filters ---
-  const preparedAudioLabels = []
-
+  // --- Dedicated audio-layer clips as inputs + delay / fade filters ---
   for (const { clip } of audioClips) {
     const inputIndex = nextInput++
+    const clipDur = Math.max(0.001, clip.end - clip.start)
     const mediaDur = Math.max(0.001, clip.out - clip.in)
     const mediaPath = resolveMedia(mediaRoot, clip.path)
 
@@ -479,16 +574,16 @@ function buildSinglePassJob(doc, mediaRoot, outPath) {
 
     args.push("-ss", ffFloat(clip.in), "-t", ffFloat(mediaDur), "-i", mediaPath)
 
-    const delayMs = Math.max(0, Math.round(clip.start * 1000))
-    const label = `ac${preparedAudioLabels.length}`
-    filterParts.push(
-      `[${inputIndex}:a]` +
-        `aformat=sample_rates=${SAMPLE_RATE}:channel_layouts=stereo,` +
-        `asetpts=PTS-STARTPTS,` +
-        `adelay=${delayMs}|${delayMs}` +
-        `[${label}]`
-    )
-    preparedAudioLabels.push(label)
+    const audioFades = effectiveAudioFades(clip, allAudioSiblingClips)
+    pushPreparedAudio({
+      filterParts,
+      preparedAudioLabels,
+      inputIndex,
+      clipDur,
+      clipStart: clip.start,
+      fadeIn: audioFades.fadeIn,
+      fadeOut: audioFades.fadeOut,
+    })
   }
 
   if (preparedAudioLabels.length === 0) {

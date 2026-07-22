@@ -11,9 +11,11 @@ export type {
   ResolvedClipLayout,
 } from "./types"
 export {
+  compositionClipAudioGain,
   compositionClipDuration,
   compositionClipOpacity,
   compositionClipRevealMask,
+  effectiveAudioFades,
   effectiveCompositionFades,
   getActiveClipsAtTime,
   incomingTransitionFor,

@@ -8,6 +8,7 @@ import {
   isDefaultClipEq,
 } from "./eq"
 import {
+  compositionClipAudioGain,
   compositionClipOpacity,
   compositionClipRevealMask,
   previewStackZIndex,
@@ -24,7 +25,7 @@ export type CompositionPreviewProps = {
   currentTime: number
   /** Whether media should be playing. */
   isPlaying?: boolean
-  /** Master volume 0–1 for audio clips (videos stay muted). */
+  /** Master volume 0–1 for video and audio clips. */
   volume?: number
   /**
    * Resolve a relative composition path (e.g. "media/1.mp4") to a URL the
@@ -109,6 +110,7 @@ function PreviewVideo({
   compositionWidth,
   compositionHeight,
   opacity,
+  volume,
   siblings,
   interactive,
   onSelect,
@@ -121,6 +123,7 @@ function PreviewVideo({
   compositionWidth: number
   compositionHeight: number
   opacity: number
+  volume: number
   siblings: CompositionClip[]
   interactive?: boolean
   onSelect?: () => void
@@ -135,6 +138,13 @@ function PreviewVideo({
       el.currentTime = localTime
     }
   }, [localTime])
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    el.volume = Math.min(1, Math.max(0, volume))
+    el.muted = volume <= 0
+  }, [volume])
 
   useEffect(() => {
     const el = ref.current
@@ -164,7 +174,6 @@ function PreviewVideo({
         siblings,
         currentTime
       )}
-      muted
       playsInline
       preload="auto"
       onPointerDown={
@@ -261,6 +270,7 @@ function PreviewAudio({
     const el = ref.current
     if (!el) return
     el.volume = Math.min(1, Math.max(0, volume))
+    el.muted = volume <= 0
   }, [volume])
 
   useEffect(() => {
@@ -359,6 +369,9 @@ export function CompositionPreview({
         const opacity = activeNow
           ? compositionClipOpacity(clip, currentTime, allVisual)
           : 0
+        const audioGain = activeNow
+          ? compositionClipAudioGain(clip, currentTime, allVisual)
+          : 0
         const stackZ = previewStackZIndex(clip, allVisual)
         const interactive = selectable && activeNow && opacity > 0.02
         if (clip.type === "image") {
@@ -389,6 +402,7 @@ export function CompositionPreview({
             compositionWidth={composition.width}
             compositionHeight={composition.height}
             opacity={opacity}
+            volume={volume * audioGain}
             siblings={allVisual}
             interactive={interactive}
             onSelect={() => onSelectClip?.(clip.id)}
@@ -396,16 +410,22 @@ export function CompositionPreview({
         )
       })}
 
-      {allAudio.map((clip) => (
-        <PreviewAudio
-          key={clip.id}
-          clip={clip}
-          src={resolveSrc(clip.path)}
-          currentTime={currentTime}
-          shouldPlay={isPlaying && isClipActive(clip, currentTime)}
-          volume={volume}
-        />
-      ))}
+      {allAudio.map((clip) => {
+        const activeNow = isClipActive(clip, currentTime)
+        const audioGain = activeNow
+          ? compositionClipAudioGain(clip, currentTime, allAudio)
+          : 0
+        return (
+          <PreviewAudio
+            key={clip.id}
+            clip={clip}
+            src={resolveSrc(clip.path)}
+            currentTime={currentTime}
+            shouldPlay={isPlaying && activeNow}
+            volume={volume * audioGain}
+          />
+        )
+      })}
     </div>
   )
 }
