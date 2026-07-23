@@ -1,6 +1,6 @@
 import type { TimelineClip } from "./types"
 import { allowedOverlapBetween, potentialCrossfadeOverlap } from "./transitions"
-import { FRAME_DURATION, snapToFrame } from "./timeline-snap"
+import { FRAME_DURATION, TIMELINE_FPS, snapToFrame } from "./timeline-snap"
 
 export const MIN_CLIP_DURATION = FRAME_DURATION
 
@@ -76,7 +76,8 @@ export function clipPlacementCollides(
 
 /**
  * Rigid multi-clip placement: same time/track deltas for the group.
- * Searches for the largest fraction of `desiredDeltaStart` that fits.
+ * Uniform time translation preserves relative overlaps, so movers are only
+ * tested against non-movers (and against each other when trackDelta ≠ 0).
  */
 export function resolveRigidGroupPlacement(
   clips: TimelineClip[],
@@ -99,8 +100,11 @@ export function resolveRigidGroupPlacement(
   if (moving.length === 0) return []
 
   const minOrigin = Math.min(...moving.map((m) => m.originStart))
+  // snapToFrame() floors at 0 — must not use it for signed deltas.
+  const snapDelta = (delta: number) =>
+    Math.round(delta * TIMELINE_FPS) / TIMELINE_FPS
   const clampDelta = (delta: number) =>
-    snapToFrame(Math.max(delta, -minOrigin))
+    snapDelta(Math.max(delta, -minOrigin))
 
   const propose = (deltaStart: number, deltaTrack: number) => {
     const delta = clampDelta(deltaStart)
@@ -137,6 +141,10 @@ export function resolveRigidGroupPlacement(
         return false
       }
     }
+    // Same-track collisions among movers only matter when lanes change;
+    // a pure time shift keeps relative overlaps unchanged.
+    if (trackDelta === 0) return true
+
     for (let i = 0; i < positions.length; i++) {
       for (let j = i + 1; j < positions.length; j++) {
         const a = positions[i]!
@@ -179,13 +187,14 @@ export function resolveRigidGroupPlacement(
       }))
     }
 
+    // Largest fraction of desired delta that still fits (works for ± deltas).
     let best = propose(0, deltaTrack)
     if (!fits(best)) {
       best = propose(0, 0)
     }
     let lo = 0
     let hi = 1
-    for (let i = 0; i < 18; i++) {
+    for (let i = 0; i < 20; i++) {
       const mid = (lo + hi) / 2
       const candidate = propose(desired * mid, deltaTrack)
       if (fits(candidate)) {
@@ -205,7 +214,6 @@ export function resolveRigidGroupPlacement(
   const withTrack = search(trackDelta)
   if (trackDelta === 0) return withTrack
 
-  // Prefer the candidate whose drag anchor lands closer to the desired time.
   const without = search(0)
   const anchor =
     moving.find((m) => m.clipId === anchorClipId) ?? moving[0]!

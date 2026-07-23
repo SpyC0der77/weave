@@ -644,7 +644,9 @@ export function Timeline({
           ]
         }
 
-        const desiredDelta = snappedStart - originStart
+        // Multi-clip: rigid translation from the pointer (not per-anchor slot
+        // search). Slot search ignores sibling movers and can yield a delta
+        // that the group then rejects — which felt like "can't move left".
         const kind = anchor.type === "audio" ? "audio" : "video"
         const lane = tracks.filter((t) => t.type === kind)
         const originLaneIdx = lane.findIndex(
@@ -673,21 +675,7 @@ export function Timeline({
           })
           .filter((m): m is NonNullable<typeof m> => m != null)
 
-        // Prefer the nearest valid slot for the anchor (can jump into earlier
-        // gaps), then keep the group rigid relative to that delta.
-        const anchorTargetTrack = shiftTrackId(
-          anchor.type,
-          active.origins[active.clipId]?.trackId ?? active.originTrackId,
-          trackDelta
-        )
-        const anchorTargetStart = resolveNonOverlappingStart(
-          allClips,
-          anchorTargetTrack,
-          anchor.duration,
-          snappedStart,
-          active.movingIds
-        )
-        const groupDelta = anchorTargetStart - originStart
+        const groupDelta = snappedStart - originStart
 
         const placements = resolveRigidGroupPlacement(
           allClips,
