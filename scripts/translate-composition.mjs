@@ -347,23 +347,26 @@ function buildRevealFilter(transition) {
       `if(gte(T\\,${ds})\\,255\\,` +
       `if(lte(hypot(X-W/2\\,Y-H/2)\\,hypot(W/2\\,H/2)*min(1\\,T/${ds}))\\,255\\,0))`
   } else if (type === "smoothwipe") {
-    // Soft band ~8% of the wipe axis.
+    // Soft band ~8% of the wipe axis. Progress overshoots to 1.08 so the
+    // trailing gradient clears the frame before T=duration (no end snap).
+    const soft = 0.08
+    const span = 1 + soft
     if (dir === "left") {
       aExpr =
         `if(gte(T\\,${ds})\\,255\\,` +
-        `clip((W*min(1\\,T/${ds})-X)/(0.08*W)*255\\,0\\,255))`
+        `clip((W*${span}*min(1\\,T/${ds})-X)/(${soft}*W)*255\\,0\\,255))`
     } else if (dir === "right") {
       aExpr =
         `if(gte(T\\,${ds})\\,255\\,` +
-        `clip((X-(W-W*min(1\\,T/${ds})))/(0.08*W)*255\\,0\\,255))`
+        `clip((X-(W-W*${span}*min(1\\,T/${ds})))/(${soft}*W)*255\\,0\\,255))`
     } else if (dir === "up") {
       aExpr =
         `if(gte(T\\,${ds})\\,255\\,` +
-        `clip((H*min(1\\,T/${ds})-Y)/(0.08*H)*255\\,0\\,255))`
+        `clip((H*${span}*min(1\\,T/${ds})-Y)/(${soft}*H)*255\\,0\\,255))`
     } else {
       aExpr =
         `if(gte(T\\,${ds})\\,255\\,` +
-        `clip((Y-(H-H*min(1\\,T/${ds})))/(0.08*H)*255\\,0\\,255))`
+        `clip((Y-(H-H*${span}*min(1\\,T/${ds})))/(${soft}*H)*255\\,0\\,255))`
     }
   } else {
     // Hard wipe

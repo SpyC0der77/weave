@@ -252,6 +252,7 @@ export function compositionClipRevealMask(
   if (t >= transition.duration) return null
 
   const p = Math.min(1, Math.max(0, t / transition.duration))
+  /** Soft band width as a fraction of the wipe axis (smoothwipe). */
   const soft = 0.08
   let maskImage: string
 
@@ -262,9 +263,12 @@ export function compositionClipRevealMask(
   } else {
     const dir = transition.direction ?? "left"
     const hard = transition.type === "wipe"
-    const edge = p * 100
-    const a = hard ? edge : Math.max(0, edge - soft * 100)
-    const b = hard ? edge : Math.min(100, edge + soft * 100)
+    const softPct = soft * 100
+    // Smoothwipe overshoots by the soft band so the trailing gradient clears
+    // the frame before p=1 (avoids a snap when the mask is removed).
+    const edge = hard ? p * 100 : p * (100 + softPct)
+    const a = hard ? edge : edge - softPct
+    const b = hard ? edge : edge + softPct
     if (dir === "left") {
       maskImage = `linear-gradient(to right, #000 ${a}%, transparent ${b}%)`
     } else if (dir === "right") {
