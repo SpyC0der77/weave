@@ -51,6 +51,7 @@ import {
   transitionLabel,
   updateCrossfadeDuration,
   updateTransitionDirection,
+  updateTransitionEase,
   type TransitionType,
   type WipeDirection,
 } from "./transitions"
@@ -457,6 +458,13 @@ export function Editor() {
     []
   )
 
+  const handleUpdateTransitionEase = useCallback(
+    ({ fromClipId, ease }: { fromClipId: string; ease: boolean }) => {
+      setClips((prev) => updateTransitionEase(prev, fromClipId, ease))
+    },
+    []
+  )
+
   const handleApplyMask = useCallback(
     (clipId: string, mask: CompositionClipMask | undefined) => {
       if (!clipId) return
@@ -583,6 +591,7 @@ export function Editor() {
       type: transition.type,
       duration: transition.duration,
       direction: transition.direction,
+      ease: transition.ease === true,
       maxDuration: Math.min(from.duration * 0.5, to.duration * 0.5),
       fromName: from.name,
       toName: to.name,
@@ -854,6 +863,9 @@ export function Editor() {
                   }
                   onTransitionDirectionChange={(fromClipId, direction) =>
                     handleUpdateTransitionDirection({ fromClipId, direction })
+                  }
+                  onTransitionEaseChange={(fromClipId, ease) =>
+                    handleUpdateTransitionEase({ fromClipId, ease })
                   }
                   onRemoveTransition={handleRemoveTransition}
                 />

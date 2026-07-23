@@ -29,6 +29,7 @@ import {
   DEFAULT_FADE_DURATION,
   MAX_FADE_DURATION,
   transitionLabel,
+  usesTransitionEase,
   usesWipeDirection,
   WIPE_DIRECTIONS,
   type TransitionType,
@@ -42,6 +43,7 @@ export type SelectedTransition = {
   type: TransitionType
   duration: number
   direction?: WipeDirection
+  ease?: boolean
   maxDuration: number
   fromName: string
   toName: string
@@ -66,6 +68,7 @@ type EffectsPanelProps = {
     fromClipId: string,
     direction: WipeDirection
   ) => void
+  onTransitionEaseChange: (fromClipId: string, ease: boolean) => void
   onRemoveTransition: (fromClipId: string) => void
 }
 
@@ -175,14 +178,17 @@ function TransitionEffects({
   transition,
   onDurationChange,
   onDirectionChange,
+  onEaseChange,
   onRemove,
 }: {
   transition: SelectedTransition
   onDurationChange: (fromClipId: string, duration: number) => void
   onDirectionChange: (fromClipId: string, direction: WipeDirection) => void
+  onEaseChange: (fromClipId: string, ease: boolean) => void
   onRemove: (fromClipId: string) => void
 }) {
   const showDirection = usesWipeDirection(transition.type)
+  const showEase = usesTransitionEase(transition.type)
 
   return (
     <div className="space-y-4">
@@ -251,6 +257,27 @@ function TransitionEffects({
               </option>
             ))}
           </select>
+        </EffectsSection>
+      ) : null}
+
+      {showEase ? (
+        <EffectsSection title="Motion">
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-sidebar-border bg-sidebar-accent/20 px-2.5 py-2">
+            <Label
+              htmlFor="transition-ease"
+              className="text-[0.6875rem] font-medium"
+            >
+              Ease
+            </Label>
+            <Switch
+              id="transition-ease"
+              checked={transition.ease === true}
+              onCheckedChange={(checked) =>
+                onEaseChange(transition.fromClipId, checked)
+              }
+              size="sm"
+            />
+          </div>
         </EffectsSection>
       ) : null}
 
@@ -661,6 +688,7 @@ export function EffectsPanel({
   onSetClipVolume,
   onTransitionDurationChange,
   onTransitionDirectionChange,
+  onTransitionEaseChange,
   onRemoveTransition,
 }: EffectsPanelProps) {
   const subtitle = transition
@@ -687,6 +715,7 @@ export function EffectsPanel({
               transition={transition}
               onDurationChange={onTransitionDurationChange}
               onDirectionChange={onTransitionDirectionChange}
+              onEaseChange={onTransitionEaseChange}
               onRemove={onRemoveTransition}
             />
           ) : (

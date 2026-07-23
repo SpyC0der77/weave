@@ -292,6 +292,9 @@ function transitionFromComposition(
   if (usesWipeDirection(type) && isWipeDirection(raw.direction)) {
     transition.direction = raw.direction
   }
+  if (raw.ease === true) {
+    transition.ease = true
+  }
   return transition
 }
 

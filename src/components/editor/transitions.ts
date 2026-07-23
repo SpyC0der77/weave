@@ -41,6 +41,8 @@ export type ClipTransitionOut = {
   toClipId: string
   /** Wipe / smoothwipe / slide only */
   direction?: WipeDirection
+  /** Ease progress curve for wipe / smoothwipe / iris / slide */
+  ease?: boolean
 }
 
 export type TransitionGalleryItem = {
@@ -120,6 +122,16 @@ export function normalizeTransitionType(
 
 export function usesWipeDirection(type: TransitionType): boolean {
   return type === "wipe" || type === "smoothwipe" || type === "slide"
+}
+
+/** Spatial transitions that support the Ease toggle. */
+export function usesTransitionEase(type: TransitionType): boolean {
+  return (
+    type === "wipe" ||
+    type === "smoothwipe" ||
+    type === "iris" ||
+    type === "slide"
+  )
 }
 
 export function transitionLabel(type: TransitionType): string {
@@ -246,6 +258,7 @@ export function reconcileTransitions(clips: TimelineClip[]): TimelineClip[] {
       duration: number
       type: TransitionType
       direction?: WipeDirection
+      ease?: boolean
     }
   >()
 
@@ -277,12 +290,15 @@ export function reconcileTransitions(clips: TimelineClip[]): TimelineClip[] {
       const direction = usesWipeDirection(type)
         ? normalizeWipeDirection(existing?.direction)
         : undefined
+      const ease =
+        usesTransitionEase(type) && existing?.ease === true ? true : undefined
 
       desired.set(from.id, {
         toClipId: to.id,
         duration,
         type,
         ...(direction ? { direction } : {}),
+        ...(ease ? { ease } : {}),
       })
     }
   }
@@ -303,6 +319,8 @@ export function reconcileTransitions(clips: TimelineClip[]): TimelineClip[] {
     const nextDirection = usesWipeDirection(link.type)
       ? (link.direction ?? DEFAULT_WIPE_DIRECTION)
       : undefined
+    const nextEase =
+      usesTransitionEase(link.type) && link.ease === true ? true : undefined
     if (
       current &&
       current.type === link.type &&
@@ -310,7 +328,8 @@ export function reconcileTransitions(clips: TimelineClip[]): TimelineClip[] {
       Math.abs(current.duration - link.duration) < 1e-6 &&
       (usesWipeDirection(link.type)
         ? normalizeWipeDirection(current.direction) === nextDirection
-        : true)
+        : true) &&
+      (current.ease === true) === (nextEase === true)
     ) {
       return clip
     }
@@ -321,6 +340,7 @@ export function reconcileTransitions(clips: TimelineClip[]): TimelineClip[] {
         duration: link.duration,
         toClipId: link.toClipId,
         ...(nextDirection ? { direction: nextDirection } : {}),
+        ...(nextEase ? { ease: true } : {}),
       },
     }
   })
@@ -512,6 +532,22 @@ export function updateTransitionDirection(
         direction: normalizeWipeDirection(direction),
       },
     }
+  })
+}
+
+/** Toggle eased progress for wipe / smoothwipe / iris / slide. */
+export function updateTransitionEase(
+  clips: TimelineClip[],
+  fromClipId: string,
+  ease: boolean
+): TimelineClip[] {
+  return clips.map((clip) => {
+    if (clip.id !== fromClipId || !clip.transitionOut) return clip
+    if (!usesTransitionEase(clip.transitionOut.type)) return clip
+    const next = { ...clip.transitionOut }
+    if (ease) next.ease = true
+    else delete next.ease
+    return { ...clip, transitionOut: next }
   })
 }
 

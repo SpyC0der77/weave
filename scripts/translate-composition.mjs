@@ -332,6 +332,19 @@ function pushPreparedAudio({
  * Spatial reveal for wipe / smoothwipe / iris on the incoming clip.
  * Uses geq + T (clip-local seconds before setpts). After duration, fully opaque.
  */
+/**
+ * Ease-in-out cubic over a linear 0…1 expression (matches preview).
+ * linearExpr must be safe to embed repeatedly.
+ */
+function easeProgressExpr(linearExpr, ease) {
+  if (!ease) return linearExpr
+  return (
+    `if(lt((${linearExpr})\\,0.5)\\,` +
+    `4*(${linearExpr})*(${linearExpr})*(${linearExpr})\\,` +
+    `1-pow(2-2*(${linearExpr})\\,3)/2)`
+  )
+}
+
 function buildRevealFilter(transition) {
   if (
     !transition ||
@@ -345,12 +358,14 @@ function buildRevealFilter(transition) {
   const ds = ffFloat(d)
   const type = transition.type === "radial" ? "iris" : transition.type
   const dir = transition.direction || "left"
+  const ease = transition.ease === true
+  const p = easeProgressExpr(`min(1\\,max(0\\,T/${ds}))`, ease)
 
   let aExpr
   if (type === "iris") {
     aExpr =
       `if(gte(T\\,${ds})\\,255\\,` +
-      `if(lte(hypot(X-W/2\\,Y-H/2)\\,hypot(W/2\\,H/2)*min(1\\,T/${ds}))\\,255\\,0))`
+      `if(lte(hypot(X-W/2\\,Y-H/2)\\,hypot(W/2\\,H/2)*(${p}))\\,255\\,0))`
   } else if (type === "smoothwipe") {
     // Soft band ~8% of the wipe axis. Progress overshoots to 1.08 so the
     // trailing gradient clears the frame before T=duration (no end snap).
@@ -359,38 +374,38 @@ function buildRevealFilter(transition) {
     if (dir === "left") {
       aExpr =
         `if(gte(T\\,${ds})\\,255\\,` +
-        `clip((W*${span}*min(1\\,T/${ds})-X)/(${soft}*W)*255\\,0\\,255))`
+        `clip((W*${span}*(${p})-X)/(${soft}*W)*255\\,0\\,255))`
     } else if (dir === "right") {
       aExpr =
         `if(gte(T\\,${ds})\\,255\\,` +
-        `clip((X-(W-W*${span}*min(1\\,T/${ds})))/(${soft}*W)*255\\,0\\,255))`
+        `clip((X-(W-W*${span}*(${p})))/(${soft}*W)*255\\,0\\,255))`
     } else if (dir === "up") {
       aExpr =
         `if(gte(T\\,${ds})\\,255\\,` +
-        `clip((H*${span}*min(1\\,T/${ds})-Y)/(${soft}*H)*255\\,0\\,255))`
+        `clip((H*${span}*(${p})-Y)/(${soft}*H)*255\\,0\\,255))`
     } else {
       aExpr =
         `if(gte(T\\,${ds})\\,255\\,` +
-        `clip((Y-(H-H*${span}*min(1\\,T/${ds})))/(${soft}*H)*255\\,0\\,255))`
+        `clip((Y-(H-H*${span}*(${p})))/(${soft}*H)*255\\,0\\,255))`
     }
   } else {
     // Hard wipe
     if (dir === "left") {
       aExpr =
         `if(gte(T\\,${ds})\\,255\\,` +
-        `if(lte(X\\,W*min(1\\,T/${ds}))\\,255\\,0))`
+        `if(lte(X\\,W*(${p}))\\,255\\,0))`
     } else if (dir === "right") {
       aExpr =
         `if(gte(T\\,${ds})\\,255\\,` +
-        `if(gte(X\\,W-W*min(1\\,T/${ds}))\\,255\\,0))`
+        `if(gte(X\\,W-W*(${p}))\\,255\\,0))`
     } else if (dir === "up") {
       aExpr =
         `if(gte(T\\,${ds})\\,255\\,` +
-        `if(lte(Y\\,H*min(1\\,T/${ds}))\\,255\\,0))`
+        `if(lte(Y\\,H*(${p}))\\,255\\,0))`
     } else {
       aExpr =
         `if(gte(T\\,${ds})\\,255\\,` +
-        `if(gte(Y\\,H-H*min(1\\,T/${ds}))\\,255\\,0))`
+        `if(gte(Y\\,H-H*(${p}))\\,255\\,0))`
     }
   }
 
@@ -398,12 +413,13 @@ function buildRevealFilter(transition) {
 }
 
 /** Shared overlap progress expression for both slide participants. */
-function slideOverlapProgressExpr(a, b) {
+function slideOverlapProgressExpr(a, b, ease) {
   const overlapStart = Math.max(a.start, b.start)
   const overlapEnd = Math.min(a.end, b.end)
   const span = overlapEnd - overlapStart
   if (!(span > 0)) return null
-  return `min(1\\,max(0\\,(t-${ffFloat(overlapStart)})/${ffFloat(span)}))`
+  const linear = `min(1\\,max(0\\,(t-${ffFloat(overlapStart)})/${ffFloat(span)}))`
+  return easeProgressExpr(linear, ease === true)
 }
 
 /** Overlay x/y expressions for slide (eval=frame). */
@@ -414,7 +430,7 @@ function slideOverlayPosition(clip, siblings, layout, compW, compH) {
   if (clip.transitionOut?.type === "slide" && clip.transitionOut.duration > 0) {
     const to = siblings.find((c) => c.id === clip.transitionOut.toClipId)
     if (!to) return { x: String(lx), y: String(ly), dynamic: false }
-    const p = slideOverlapProgressExpr(clip, to)
+    const p = slideOverlapProgressExpr(clip, to, clip.transitionOut.ease)
     if (!p) return { x: String(lx), y: String(ly), dynamic: false }
     return slideOverlayExprs(
       clip.transitionOut.direction || "left",
@@ -429,7 +445,7 @@ function slideOverlayPosition(clip, siblings, layout, compW, compH) {
 
   const from = siblings.find((c) => c.transitionOut?.toClipId === clip.id)
   if (from?.transitionOut?.type === "slide" && from.transitionOut.duration > 0) {
-    const p = slideOverlapProgressExpr(from, clip)
+    const p = slideOverlapProgressExpr(from, clip, from.transitionOut.ease)
     if (!p) return { x: String(lx), y: String(ly), dynamic: false }
     return slideOverlayExprs(
       from.transitionOut.direction || "left",

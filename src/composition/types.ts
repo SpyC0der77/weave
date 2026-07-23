@@ -33,6 +33,20 @@ export type CompositionTransitionOut = {
   toClipId: string
   /** Wipe / smoothwipe / slide direction */
   direction?: "left" | "right" | "up" | "down"
+  /** When true, ease progress (ease-in-out cubic) for spatial transitions */
+  ease?: boolean
+}
+
+/** Ease-in-out cubic. Input/output in 0…1. */
+export function easeInOutCubic(p: number): number {
+  const t = Math.min(1, Math.max(0, p))
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
+}
+
+/** Apply optional transition easing to linear progress. */
+export function easeTransitionProgress(p: number, ease?: boolean): number {
+  const t = Math.min(1, Math.max(0, p))
+  return ease ? easeInOutCubic(t) : t
 }
 
 /** Optional alpha mask applied inside the clip layout box. */
@@ -244,6 +258,7 @@ function slideOverlapWindow(
   overlapEnd: number
   direction: NonNullable<CompositionTransitionOut["direction"]>
   role: "in" | "out"
+  ease: boolean
 } | null {
   if (clip.transitionOut?.type === "slide") {
     const to = siblings.find((c) => c.id === clip.transitionOut!.toClipId)
@@ -256,6 +271,7 @@ function slideOverlapWindow(
       overlapEnd,
       direction: clip.transitionOut.direction ?? "left",
       role: "out",
+      ease: clip.transitionOut.ease === true,
     }
   }
 
@@ -270,6 +286,7 @@ function slideOverlapWindow(
     overlapEnd,
     direction: from.transitionOut.direction ?? "left",
     role: "in",
+    ease: from.transitionOut.ease === true,
   }
 }
 
@@ -297,7 +314,10 @@ export function compositionClipSlideOffset(
 ): { x: number; y: number } {
   const win = slideOverlapWindow(clip, siblings)
   if (!win) return { x: 0, y: 0 }
-  const p = slideProgress(currentTime, win.overlapStart, win.overlapEnd)
+  const p = easeTransitionProgress(
+    slideProgress(currentTime, win.overlapStart, win.overlapEnd),
+    win.ease
+  )
   return slideOffsetForProgress(
     win.direction,
     p,
@@ -361,7 +381,10 @@ export function compositionClipRevealMask(
   if (t < 0) return null
   if (t >= transition.duration) return null
 
-  const p = Math.min(1, Math.max(0, t / transition.duration))
+  const p = easeTransitionProgress(
+    Math.min(1, Math.max(0, t / transition.duration)),
+    transition.ease === true
+  )
   /** Soft band width as a fraction of the wipe axis (smoothwipe). */
   const soft = 0.08
   let maskImage: string
