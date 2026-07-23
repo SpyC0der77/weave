@@ -6,8 +6,9 @@ import type {
 import { compactClipEq } from "@/composition"
 import {
   clipColorFor,
-  computeTimelineDuration,
+  computeContentDuration,
 } from "@/components/editor/mock-data"
+import { FRAME_DURATION } from "@/components/editor/timeline-snap"
 import {
   VIEWPORT_RESOLUTIONS,
   type ViewportResolution,
@@ -78,7 +79,7 @@ export function buildCompositionDocument({
     version: 1,
     width,
     height,
-    duration: computeTimelineDuration(clips),
+    duration: Math.max(computeContentDuration(clips), FRAME_DURATION),
     layers,
   }
 }

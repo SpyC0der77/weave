@@ -35,6 +35,7 @@ import {
   TRACKS,
   clipColorFor,
   clipDisplayName,
+  computeTimelineDuration,
   defaultTrackIdFor,
 } from "./mock-data"
 import { maskFromType, type MaskType } from "./masks"
@@ -136,18 +137,24 @@ export function Editor() {
     [mediaItems]
   )
 
-  const duration = composition.duration
+  /** Composition / preview / render length = end of last clip. */
+  const contentDuration = composition.duration
+  /** Padded workspace so the timeline stays droppable past the last clip. */
+  const timelineDuration = useMemo(
+    () => computeTimelineDuration(clips),
+    [clips]
+  )
 
   const seek = useCallback(
     (time: number) => {
-      setCurrentTime(Math.min(Math.max(time, 0), duration))
+      setCurrentTime(Math.min(Math.max(time, 0), timelineDuration))
     },
-    [duration]
+    [timelineDuration]
   )
 
   useEffect(() => {
-    setCurrentTime((t) => Math.min(t, duration))
-  }, [duration])
+    setCurrentTime((t) => Math.min(t, timelineDuration))
+  }, [timelineDuration])
 
   useEffect(() => {
     if (!isPlaying) return
@@ -160,9 +167,9 @@ export function Editor() {
       last = now
       setCurrentTime((prev) => {
         const next = prev + delta
-        if (next >= duration) {
+        if (next >= contentDuration) {
           setIsPlaying(false)
-          return duration
+          return contentDuration
         }
         return next
       })
@@ -171,7 +178,7 @@ export function Editor() {
 
     frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
-  }, [isPlaying, duration])
+  }, [isPlaying, contentDuration])
 
   const resolveTrackId = useCallback(
     (mediaType: MediaItem["type"], trackId: string) => {
@@ -860,7 +867,7 @@ export function Editor() {
             <Timeline
               tracks={TRACKS}
               clips={clips}
-              duration={duration}
+              duration={timelineDuration}
               currentTime={currentTime}
               selectedClipId={selectedClipId}
               selectedTransitionId={selectedTransitionId}

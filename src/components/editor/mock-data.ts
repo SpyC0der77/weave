@@ -23,10 +23,19 @@ export function clipDisplayName(fileName: string): string {
   return fileName.replace(/\.[^.]+$/, "")
 }
 
+/** End of the last clip (0 when the timeline is empty). */
+export function computeContentDuration(clips: TimelineClip[]): number {
+  if (clips.length === 0) return 0
+  return Math.max(...clips.map((clip) => clip.start + clip.duration))
+}
+
+/**
+ * Padded workspace length for the editor timeline UI.
+ * Composition / render duration uses {@link computeContentDuration} instead.
+ */
 export function computeTimelineDuration(clips: TimelineClip[]): number {
   if (clips.length === 0) return MIN_TIMELINE_DURATION
-  const end = Math.max(...clips.map((clip) => clip.start + clip.duration))
-  return Math.max(MIN_TIMELINE_DURATION, end + 2)
+  return Math.max(MIN_TIMELINE_DURATION, computeContentDuration(clips) + 2)
 }
 
 export function defaultTrackIdFor(type: MediaType): string {

@@ -425,14 +425,16 @@ function buildEqFilter(eq) {
   return `eq=${parts.join(":")}`
 }
 
+/** Output length = end of the last clip (not a padded editor timeline). */
 function effectiveDuration(doc) {
   let maxEnd = 0
   for (const layer of doc.layers) {
     for (const clip of layer.clips) {
-      maxEnd = Math.max(maxEnd, clip.end)
+      maxEnd = Math.max(maxEnd, Number(clip.end) || 0)
     }
   }
-  return Math.max(doc.duration, maxEnd, 0.1)
+  if (maxEnd > 0) return maxEnd
+  return Math.max(Number(doc.duration) || 0, 0.1)
 }
 
 // ---------------------------------------------------------------------------
