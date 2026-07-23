@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react"
-import { Film, Image, Music2, Search, Upload } from "lucide-react"
+import { useMemo, useRef, useState } from "react"
+import { Film, Image, Loader2, Music2, Search, Upload } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -20,8 +20,10 @@ import { formatDuration } from "./utils"
 type MediaPanelProps = {
   items: MediaItem[]
   loading?: boolean
+  uploading?: boolean
   selectedId: string | null
   onSelect: (id: string) => void
+  onUploadFiles?: (files: File[]) => void
 }
 
 const TYPE_FILTERS: Array<{ value: "all" | MediaType; label: string }> = [
@@ -197,9 +199,13 @@ function TransitionsLibrary() {
 export function MediaPanel({
   items,
   loading = false,
+  uploading = false,
   selectedId,
   onSelect,
+  onUploadFiles,
 }: MediaPanelProps) {
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
   return (
     <aside className="flex h-full min-h-0 flex-col bg-sidebar text-sidebar-foreground">
       <Tabs defaultValue="media" className="flex min-h-0 flex-1 flex-col gap-0">
@@ -212,8 +218,33 @@ export function MediaPanel({
               Transitions
             </TabsTrigger>
           </TabsList>
-          <Button variant="ghost" size="icon-xs" aria-label="Import media">
-            <Upload />
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="video/*,audio/*,image/*,.mp4,.webm,.mov,.mp3,.wav,.ogg,.png,.jpg,.jpeg,.webp,.gif"
+            multiple
+            className="sr-only"
+            onChange={(event) => {
+              const list = event.target.files
+              event.target.value = ""
+              if (!list?.length || !onUploadFiles) return
+              onUploadFiles(Array.from(list))
+            }}
+          />
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 gap-1.5 px-2 text-xs"
+            aria-label="Import media"
+            disabled={uploading || !onUploadFiles}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            {uploading ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <Upload className="size-3.5" />
+            )}
+            Import Media
           </Button>
         </div>
 

@@ -16,7 +16,9 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import {
   createMediaSrcResolver,
   loadMediaLibrary,
+  loadUploadedMediaItem,
 } from "@/lib/media-library"
+import { uploadMediaFile } from "@/lib/media-upload"
 import { requestCompositionRender } from "@/lib/render-api"
 
 import {
@@ -63,6 +65,7 @@ import { VideoPreview } from "./video-preview"
 export function Editor() {
   const [mediaItems, setMediaItems] = useState<MediaItem[]>([])
   const [mediaLoading, setMediaLoading] = useState(true)
+  const [mediaUploading, setMediaUploading] = useState(false)
   const [selectedMediaId, setSelectedMediaId] = useState<string | null>(null)
   /** Multi-select; effects / split / preview overlay use a single id only. */
   const [selectedClipIds, setSelectedClipIds] = useState<string[]>([])
@@ -94,6 +97,78 @@ export function Editor() {
       cancelled = true
     }
   }, [])
+
+  const handleUploadMedia = useCallback(async (files: File[]) => {
+    if (files.length === 0 || mediaUploading) return
+    setMediaUploading(true)
+    const toastId = toast.loading(
+      files.length === 1
+        ? `Uploading ${files[0]!.name}…`
+        : `Uploading 1/${files.length}…`
+    )
+    try {
+      const added: Awaited<ReturnType<typeof loadUploadedMediaItem>>[] = []
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i]!
+        const label =
+          files.length === 1
+            ? file.name
+            : `${file.name} (${i + 1}/${files.length})`
+
+        toast.loading(`Uploading ${label}… 0%`, { id: toastId })
+
+        const result = await uploadMediaFile(file, {
+          onProgress: ({ phase, ratio }) => {
+            if (phase === "upload") {
+              const pct = Math.round(ratio * 100)
+              toast.loading(`Uploading ${label}… ${pct}%`, { id: toastId })
+              return
+            }
+            toast.loading(`Generating thumbnails for ${label}…`, {
+              id: toastId,
+            })
+          },
+        })
+
+        if (!result.name || !result.path || !result.type || !result.src) {
+          throw new Error("Upload succeeded but returned incomplete media info")
+        }
+
+        toast.loading(`Adding ${label} to library…`, { id: toastId })
+        const item = await loadUploadedMediaItem({
+          name: result.name,
+          path: result.path,
+          type: result.type,
+          src: result.src,
+          thumbnail: result.thumbnail,
+        })
+        added.push(item)
+      }
+
+      setMediaItems((prev) => {
+        const byPath = new Map(prev.map((item) => [item.path, item]))
+        for (const item of added) byPath.set(item.path, item)
+        return [...byPath.values()].sort((a, b) =>
+          a.name.localeCompare(b.name)
+        )
+      })
+      const last = added[added.length - 1]
+      if (last) setSelectedMediaId(last.id)
+
+      toast.success(
+        added.length === 1
+          ? `Added ${added[0]!.name}`
+          : `Added ${added.length} media files`,
+        { id: toastId }
+      )
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Upload failed", {
+        id: toastId,
+      })
+    } finally {
+      setMediaUploading(false)
+    }
+  }, [mediaUploading])
 
   useEffect(() => {
     const prev = previousResolutionRef.current
@@ -909,8 +984,10 @@ export function Editor() {
                 <MediaPanel
                   items={mediaItems}
                   loading={mediaLoading}
+                  uploading={mediaUploading}
                   selectedId={selectedMediaId}
                   onSelect={setSelectedMediaId}
+                  onUploadFiles={handleUploadMedia}
                 />
               </ResizablePanel>
 

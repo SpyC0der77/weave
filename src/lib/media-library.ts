@@ -276,6 +276,72 @@ export function createMediaSrcResolver(
   return (path) => byPath.get(path) ?? path
 }
 
+/**
+ * Build a library item for a file just uploaded via `/api/media/upload`
+ * (served from disk, not the Vite glob).
+ */
+export async function loadUploadedMediaItem(upload: {
+  name: string
+  path: string
+  type: MediaType
+  src: string
+  thumbnail?: string
+}): Promise<MediaItem> {
+  const id = `upload:${upload.path}`
+
+  if (upload.type === "video") {
+    const meta = await probeVideoMeta(upload.src)
+    let sprite: MediaSpriteSheet | undefined
+    try {
+      const vttUrl = `/api/media/thumb/${encodeURIComponent(upload.name)}/sprite.vtt`
+      const spriteUrl = `/api/media/thumb/${encodeURIComponent(upload.name)}/sprite.webp`
+      const vttRes = await fetch(vttUrl)
+      if (vttRes.ok) {
+        const vtt = await vttRes.text()
+        sprite = parseSpriteVtt(vtt, spriteUrl) ?? undefined
+      }
+    } catch {
+      // Sprite is optional (long videos may skip it).
+    }
+    return {
+      id,
+      name: upload.name,
+      type: upload.type,
+      path: upload.path,
+      src: upload.src,
+      duration: meta.duration,
+      width: meta.width,
+      height: meta.height,
+      ...(upload.thumbnail ? { thumbnail: upload.thumbnail } : {}),
+      ...(sprite ? { sprite } : {}),
+    }
+  }
+
+  if (upload.type === "audio") {
+    return {
+      id,
+      name: upload.name,
+      type: upload.type,
+      path: upload.path,
+      src: upload.src,
+      duration: await probeAudioDuration(upload.src),
+    }
+  }
+
+  const size = await probeImageSize(upload.src)
+  return {
+    id,
+    name: upload.name,
+    type: upload.type,
+    path: upload.path,
+    src: upload.src,
+    duration: 5,
+    width: size.width,
+    height: size.height,
+    ...(upload.thumbnail ? { thumbnail: upload.thumbnail } : {}),
+  }
+}
+
 export function setMediaDragData(event: DragEvent, mediaId: string): void {
   event.dataTransfer.setData(MEDIA_DRAG_MIME, mediaId)
   event.dataTransfer.setData("text/plain", mediaId)

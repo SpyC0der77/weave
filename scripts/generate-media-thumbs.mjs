@@ -47,6 +47,7 @@ function printHelp() {
 Options:
   --media <dir>   Media root to scan (default: ./media)
   --out <dir>     Thumbnail root (default: <media>/_thumbs)
+  --only <name>   Only process this basename (e.g. clip.mp4)
   --force         Overwrite existing thumb/sprite files
   --width <n>     Max poster thumb width (default: ${THUMB_WIDTH})
   --help          Show help
@@ -62,6 +63,7 @@ function parseArgs(argv) {
   const opts = {
     media: path.resolve("media"),
     out: null,
+    only: null,
     force: false,
     width: THUMB_WIDTH,
     help: false,
@@ -72,6 +74,7 @@ function parseArgs(argv) {
     else if (a === "--force") opts.force = true
     else if (a === "--media") opts.media = path.resolve(argv[++i] ?? "media")
     else if (a === "--out") opts.out = path.resolve(argv[++i] ?? "")
+    else if (a === "--only") opts.only = path.basename(argv[++i] ?? "")
     else if (a === "--width")
       opts.width = Math.max(32, Number(argv[++i]) || THUMB_WIDTH)
     else {
@@ -326,9 +329,15 @@ function main() {
   ensureBin("ffmpeg")
   ensureBin("ffprobe")
 
-  const files = listMediaFiles(opts.media)
+  const files = listMediaFiles(opts.media).filter((file) =>
+    opts.only ? file.name === opts.only : true
+  )
   if (files.length === 0) {
-    console.log(`No video/image files in ${opts.media}`)
+    console.log(
+      opts.only
+        ? `No matching media file: ${opts.only}`
+        : `No video/image files in ${opts.media}`
+    )
     return
   }
 
