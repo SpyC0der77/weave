@@ -20,7 +20,13 @@ import {
 import { getMediaDragId, MEDIA_DRAG_MIME } from "@/lib/media-library"
 import { cn } from "@/lib/utils"
 
-import { resolveLeftTrim, resolveRightTrim, canSplitClipAtTime } from "./clip-placement"
+import {
+  resolveLeftTrim,
+  resolveRightTrim,
+  resolveNonOverlappingStart,
+  resolveRigidGroupPlacement,
+  canSplitClipAtTime,
+} from "./clip-placement"
 import { ClipFilmstrip } from "./clip-filmstrip"
 import { TransitionOverlapControl } from "./crossfade-overlap-control"
 import { snapClipStart, snapToFrame } from "./timeline-snap"
@@ -37,7 +43,7 @@ type TimelineProps = {
   clips: TimelineClip[]
   duration: number
   currentTime: number
-  selectedClipId: string | null
+  selectedClipIds: string[]
   selectedTransitionId: string | null
   pixelsPerSecond: number
   /** Filmstrip sprites keyed by media path (e.g. media/clip.mp4). */
@@ -47,7 +53,7 @@ type TimelineProps = {
   /** Optional width/height aspect for image stills. */
   aspectsByPath?: Map<string, number>
   onSeek: (time: number) => void
-  onSelectClip: (id: string | null) => void
+  onSelectClips: (ids: string[]) => void
   onSelectTransition: (fromClipId: string | null) => void
   onZoom: (delta: number) => void
   onDropMedia: (payload: {
@@ -63,26 +69,25 @@ type TimelineProps = {
     time: number
   }) => void
   onRemoveTransition: (fromClipId: string) => void
-  onMoveClip: (payload: {
-    clipId: string
-    trackId: string
-    start: number
-  }) => void
+  onMoveClips: (
+    moves: Array<{
+      clipId: string
+      trackId: string
+      start: number
+    }>
+  ) => void
   onTrimClip: (payload: {
     clipId: string
     start: number
     duration: number
     mediaIn: number
   }) => void
-  onDeleteClip: (clipId: string) => void
+  onDeleteClips: (clipIds: string[]) => void
   onSplitClip: () => void
-  constrainPlacement: (payload: {
-    clipId?: string
+  resolveTrackId: (
+    mediaType: TimelineClip["type"],
     trackId: string
-    start: number
-    duration: number
-    mediaType: TimelineClip["type"]
-  }) => { trackId: string; start: number }
+  ) => string
 }
 
 const TRACK_HEIGHT = 72
@@ -94,10 +99,15 @@ const CLIP_HEIGHT = TRACK_HEIGHT - CLIP_VERTICAL_INSET
 /** Title row above the filmstrip inside a clip. */
 const CLIP_TITLE_HEIGHT = 16
 const CLIP_FILMSTRIP_HEIGHT = CLIP_HEIGHT - CLIP_TITLE_HEIGHT
+/** Pointer travel before empty-space drag becomes a marquee. */
+const MARQUEE_THRESHOLD_PX = 4
 
 type MoveDrag = {
   kind: "move"
+  /** Clip under the pointer (defines snap / track delta). */
   clipId: string
+  movingIds: string[]
+  origins: Record<string, { start: number; trackId: string }>
   originTrackId: string
   pointerOffsetX: number
 }
@@ -118,29 +128,38 @@ type ClipPreview = {
   mediaIn: number
 }
 
+type MarqueeState = {
+  originClientX: number
+  originClientY: number
+  clientX: number
+  clientY: number
+  additive: boolean
+  active: boolean
+}
+
 export function Timeline({
   tracks,
   clips,
   duration,
   currentTime,
-  selectedClipId,
+  selectedClipIds,
   selectedTransitionId,
   pixelsPerSecond,
   spritesByPath,
   thumbsByPath,
   aspectsByPath,
   onSeek,
-  onSelectClip,
+  onSelectClips,
   onSelectTransition,
   onZoom,
   onDropMedia,
   onDropTransition,
   onRemoveTransition,
-  onMoveClip,
+  onMoveClips,
   onTrimClip,
-  onDeleteClip,
+  onDeleteClips,
   onSplitClip,
-  constrainPlacement,
+  resolveTrackId,
 }: TimelineProps) {
   const trackAreaRef = useRef<HTMLDivElement>(null)
   const [dropTargetTrackId, setDropTargetTrackId] = useState<string | null>(
@@ -151,41 +170,58 @@ export function Timeline({
     time: number
   } | null>(null)
   const [drag, setDrag] = useState<DragState | null>(null)
-  const [preview, setPreview] = useState<ClipPreview | null>(null)
+  const [previews, setPreviews] = useState<ClipPreview[] | null>(null)
   /** Playhead scrubbing — only while dragging on the time ruler. */
   const [scrubbing, setScrubbing] = useState(false)
+  const [marquee, setMarquee] = useState<MarqueeState | null>(null)
 
   const dragRef = useRef(drag)
-  const previewRef = useRef(preview)
+  const previewsRef = useRef(previews)
   const clipsRef = useRef(clips)
   const currentTimeRef = useRef(currentTime)
-  const constrainRef = useRef(constrainPlacement)
-  const onMoveClipRef = useRef(onMoveClip)
+  const resolveTrackIdRef = useRef(resolveTrackId)
+  const onMoveClipsRef = useRef(onMoveClips)
   const onTrimClipRef = useRef(onTrimClip)
   const onSeekRef = useRef(onSeek)
+  const onSelectClipsRef = useRef(onSelectClips)
   const durationRef = useRef(duration)
+  const selectedClipIdsRef = useRef(selectedClipIds)
+  const marqueeRef = useRef(marquee)
 
   useEffect(() => {
     dragRef.current = drag
-    previewRef.current = preview
+    previewsRef.current = previews
     clipsRef.current = clips
     currentTimeRef.current = currentTime
-    constrainRef.current = constrainPlacement
-    onMoveClipRef.current = onMoveClip
+    resolveTrackIdRef.current = resolveTrackId
+    onMoveClipsRef.current = onMoveClips
     onTrimClipRef.current = onTrimClip
     onSeekRef.current = onSeek
+    onSelectClipsRef.current = onSelectClips
     durationRef.current = duration
+    selectedClipIdsRef.current = selectedClipIds
+    marqueeRef.current = marquee
   }, [
     clips,
-    constrainPlacement,
     currentTime,
     drag,
     duration,
-    onMoveClip,
+    marquee,
+    onMoveClips,
     onSeek,
+    onSelectClips,
     onTrimClip,
-    preview,
+    previews,
+    resolveTrackId,
+    selectedClipIds,
   ])
+
+  const selectedClipIdSet = useMemo(
+    () => new Set(selectedClipIds),
+    [selectedClipIds]
+  )
+  const selectedClipId =
+    selectedClipIds.length === 1 ? selectedClipIds[0]! : null
 
   const timelineWidth = Math.max(duration * pixelsPerSecond, 400)
 
@@ -199,9 +235,11 @@ export function Timeline({
   }, [duration, pixelsPerSecond])
 
   const displayClips = useMemo(() => {
-    if (!preview) return clips
-    return clips.map((clip) =>
-      clip.id === preview.clipId
+    if (!previews || previews.length === 0) return clips
+    const byId = new Map(previews.map((p) => [p.clipId, p]))
+    return clips.map((clip) => {
+      const preview = byId.get(clip.id)
+      return preview
         ? {
             ...clip,
             start: preview.start,
@@ -210,8 +248,8 @@ export function Timeline({
             mediaIn: preview.mediaIn,
           }
         : clip
-    )
-  }, [clips, preview])
+    })
+  }, [clips, previews])
 
   function timeFromClientX(clientX: number): number {
     const el = trackAreaRef.current
@@ -239,13 +277,84 @@ export function Timeline({
   }
 
   function beginRulerScrub(event: ReactPointerEvent<HTMLElement>) {
-    if (drag) return
+    if (drag || marquee) return
     event.stopPropagation()
     event.preventDefault()
     setScrubbing(true)
     handleSeekFromPointer(event.clientX)
-    onSelectClip(null)
+    onSelectClips([])
     onSelectTransition(null)
+  }
+
+  function shiftTrackId(
+    mediaType: TimelineClip["type"],
+    originTrackId: string,
+    trackDelta: number
+  ): string {
+    const kind = mediaType === "audio" ? "audio" : "video"
+    const lane = tracks.filter((t) => t.type === kind)
+    const from = lane.findIndex((t) => t.id === originTrackId)
+    if (from < 0 || lane.length === 0) {
+      return resolveTrackIdRef.current(mediaType, originTrackId)
+    }
+    const to = Math.min(lane.length - 1, Math.max(0, from + trackDelta))
+    return lane[to]!.id
+  }
+
+  function clipsInMarquee(state: MarqueeState): string[] {
+    const el = trackAreaRef.current
+    if (!el) return []
+    const rect = el.getBoundingClientRect()
+    const toLocal = (clientX: number, clientY: number) => {
+      const x = clientX - rect.left + el.scrollLeft - LABEL_WIDTH
+      const y = clientY - rect.top + el.scrollTop - RULER_HEIGHT
+      return { x, y }
+    }
+    const a = toLocal(state.originClientX, state.originClientY)
+    const b = toLocal(state.clientX, state.clientY)
+    const left = Math.min(a.x, b.x)
+    const right = Math.max(a.x, b.x)
+    const top = Math.min(a.y, b.y)
+    const bottom = Math.max(a.y, b.y)
+    const t0 = left / pixelsPerSecond
+    const t1 = right / pixelsPerSecond
+    const track0 = Math.min(
+      tracks.length - 1,
+      Math.max(0, Math.floor(top / TRACK_HEIGHT))
+    )
+    const track1 = Math.min(
+      tracks.length - 1,
+      Math.max(0, Math.floor(bottom / TRACK_HEIGHT))
+    )
+    const lo = Math.min(track0, track1)
+    const hi = Math.max(track0, track1)
+
+    return clips
+      .filter((clip) => {
+        const trackIndex = tracks.findIndex((t) => t.id === clip.trackId)
+        if (trackIndex < lo || trackIndex > hi) return false
+        const c0 = clip.start
+        const c1 = clip.start + clip.duration
+        return c0 < t1 && t0 < c1
+      })
+      .map((clip) => clip.id)
+  }
+
+  function beginMarquee(event: ReactPointerEvent<HTMLElement>) {
+    if (drag || scrubbing) return
+    if ((event.target as HTMLElement).closest("[data-clip]")) return
+    if ((event.target as HTMLElement).closest("[data-transition]")) return
+    // Ignore clicks on track labels / sticky chrome.
+    if ((event.target as HTMLElement).closest("[data-track-label]")) return
+    event.preventDefault()
+    setMarquee({
+      originClientX: event.clientX,
+      originClientY: event.clientY,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      additive: event.metaKey || event.ctrlKey || event.shiftKey,
+      active: false,
+    })
   }
 
   // Scrub the playhead while dragging on the timestamp ruler only.
@@ -271,6 +380,66 @@ export function Timeline({
       window.removeEventListener("pointercancel", onUp)
     }
   }, [scrubbing])
+
+  // Rubber-band select on empty timeline space.
+  useEffect(() => {
+    if (!marquee) return
+
+    const onMove = (event: PointerEvent) => {
+      const current = marqueeRef.current
+      if (!current) return
+      const dx = event.clientX - current.originClientX
+      const dy = event.clientY - current.originClientY
+      const active =
+        current.active ||
+        Math.hypot(dx, dy) >= MARQUEE_THRESHOLD_PX
+      const next: MarqueeState = {
+        ...current,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        active,
+      }
+      marqueeRef.current = next
+      setMarquee(next)
+    }
+
+    const onUp = () => {
+      const current = marqueeRef.current
+      setMarquee(null)
+      marqueeRef.current = null
+      if (!current) return
+
+      if (current.active) {
+        const hit = clipsInMarquee(current)
+        if (current.additive) {
+          const merged = new Set(selectedClipIdsRef.current)
+          for (const id of hit) merged.add(id)
+          onSelectClipsRef.current([...merged])
+        } else {
+          onSelectClipsRef.current(hit)
+        }
+        onSelectTransition(null)
+        return
+      }
+
+      // Plain click on empty space: seek + clear selection.
+      handleSeekFromPointer(current.originClientX)
+      if (!current.additive) {
+        onSelectClipsRef.current([])
+        onSelectTransition(null)
+      }
+    }
+
+    window.addEventListener("pointermove", onMove)
+    window.addEventListener("pointerup", onUp)
+    window.addEventListener("pointercancel", onUp)
+    return () => {
+      window.removeEventListener("pointermove", onMove)
+      window.removeEventListener("pointerup", onUp)
+      window.removeEventListener("pointercancel", onUp)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- marquee session
+  }, [marquee, pixelsPerSecond, tracks, clips])
 
   function isMediaDrag(event: DragEvent): boolean {
     return Array.from(event.dataTransfer.types).includes(MEDIA_DRAG_MIME)
@@ -324,8 +493,37 @@ export function Timeline({
   ) {
     event.stopPropagation()
     event.preventDefault()
-    onSelectClip(clip.id)
-    onSelectTransition(null)
+
+    const toggle = event.metaKey || event.ctrlKey
+    let nextIds: string[]
+    if (toggle) {
+      nextIds = selectedClipIds.includes(clip.id)
+        ? selectedClipIds.filter((id) => id !== clip.id)
+        : [...selectedClipIds, clip.id]
+      onSelectClips(nextIds)
+      onSelectTransition(null)
+      // Toggle-deselect: no drag.
+      if (!nextIds.includes(clip.id)) return
+    } else if (selectedClipIds.includes(clip.id)) {
+      nextIds = selectedClipIds
+      onSelectTransition(null)
+    } else {
+      nextIds = [clip.id]
+      onSelectClips(nextIds)
+      onSelectTransition(null)
+    }
+
+    const movingIds = nextIds.filter((id) =>
+      clips.some((c) => c.id === id)
+    )
+    if (movingIds.length === 0) return
+
+    const origins: MoveDrag["origins"] = {}
+    for (const id of movingIds) {
+      const c = clips.find((clipItem) => clipItem.id === id)
+      if (!c) continue
+      origins[id] = { start: c.start, trackId: c.trackId }
+    }
 
     const el = trackAreaRef.current
     if (!el) return
@@ -336,16 +534,23 @@ export function Timeline({
     setDrag({
       kind: "move",
       clipId: clip.id,
+      movingIds,
+      origins,
       originTrackId: clip.trackId,
       pointerOffsetX: event.clientX - clipLeft,
     })
-    setPreview({
-      clipId: clip.id,
-      start: clip.start,
-      trackId: clip.trackId,
-      duration: clip.duration,
-      mediaIn: clip.mediaIn,
-    })
+    setPreviews(
+      movingIds.map((id) => {
+        const c = clips.find((clipItem) => clipItem.id === id)!
+        return {
+          clipId: id,
+          start: c.start,
+          trackId: c.trackId,
+          duration: c.duration,
+          mediaIn: c.mediaIn,
+        }
+      })
+    )
   }
 
   function beginTrimDrag(
@@ -355,20 +560,22 @@ export function Timeline({
   ) {
     event.stopPropagation()
     event.preventDefault()
-    onSelectClip(clip.id)
+    onSelectClips([clip.id])
     onSelectTransition(null)
     setDrag({
       kind: edge,
       clipId: clip.id,
       origin: { ...clip },
     })
-    setPreview({
-      clipId: clip.id,
-      start: clip.start,
-      trackId: clip.trackId,
-      duration: clip.duration,
-      mediaIn: clip.mediaIn,
-    })
+    setPreviews([
+      {
+        clipId: clip.id,
+        start: clip.start,
+        trackId: clip.trackId,
+        duration: clip.duration,
+        mediaIn: clip.mediaIn,
+      },
+    ])
   }
 
   // Keep drag alive for as long as the mouse is down — even if the clip snaps
@@ -376,17 +583,17 @@ export function Timeline({
   useEffect(() => {
     if (!drag) return
 
-    const computePreview = (
+    const computePreviews = (
       clientX: number,
       clientY: number
-    ): ClipPreview | null => {
+    ): ClipPreview[] | null => {
       const active = dragRef.current
       if (!active) return null
       const allClips = clipsRef.current
 
       if (active.kind === "move") {
-        const clip = allClips.find((c) => c.id === active.clipId)
-        if (!clip) return null
+        const anchor = allClips.find((c) => c.id === active.clipId)
+        if (!anchor) return null
         const el = trackAreaRef.current
         if (!el) return null
         const rect = el.getBoundingClientRect()
@@ -397,32 +604,111 @@ export function Timeline({
           LABEL_WIDTH -
           active.pointerOffsetX
         const rawStart = Math.max(0, x / pixelsPerSecond)
+        const movingSet = new Set(active.movingIds)
         const edgeTimes = allClips
-          .filter((c) => c.id !== active.clipId)
+          .filter((c) => !movingSet.has(c.id))
           .flatMap((c) => [c.start, c.start + c.duration])
         const snappedStart = snapClipStart({
           rawStart,
-          duration: clip.duration,
+          duration: anchor.duration,
           currentTime: currentTimeRef.current,
           edgeTimes,
           pixelsPerSecond,
         })
+        const originStart = active.origins[active.clipId]?.start ?? anchor.start
         const rawTrackId =
           trackIdFromClientY(clientY) ?? active.originTrackId
-        const placement = constrainRef.current({
-          clipId: active.clipId,
-          trackId: rawTrackId,
-          start: snappedStart,
-          duration: clip.duration,
-          mediaType: clip.type,
-        })
-        return {
-          clipId: active.clipId,
-          start: snapToFrame(placement.start),
-          trackId: placement.trackId,
-          duration: clip.duration,
-          mediaIn: clip.mediaIn,
+        const desiredTrackId = resolveTrackIdRef.current(
+          anchor.type,
+          rawTrackId
+        )
+
+        // Single-clip moves use the classic nearest-slot placer so clips can
+        // travel into gaps (including earlier on the timeline).
+        if (active.movingIds.length === 1) {
+          const start = resolveNonOverlappingStart(
+            allClips,
+            desiredTrackId,
+            anchor.duration,
+            snappedStart,
+            active.clipId
+          )
+          return [
+            {
+              clipId: active.clipId,
+              start,
+              trackId: desiredTrackId,
+              duration: anchor.duration,
+              mediaIn: anchor.mediaIn,
+            },
+          ]
         }
+
+        const desiredDelta = snappedStart - originStart
+        const kind = anchor.type === "audio" ? "audio" : "video"
+        const lane = tracks.filter((t) => t.type === kind)
+        const originLaneIdx = lane.findIndex(
+          (t) =>
+            t.id ===
+            (active.origins[active.clipId]?.trackId ?? active.originTrackId)
+        )
+        const desireLaneIdx = lane.findIndex((t) => t.id === desiredTrackId)
+        const trackDelta =
+          originLaneIdx >= 0 && desireLaneIdx >= 0
+            ? desireLaneIdx - originLaneIdx
+            : 0
+
+        const moving = active.movingIds
+          .map((id) => {
+            const c = allClips.find((clip) => clip.id === id)
+            const origin = active.origins[id]
+            if (!c || !origin) return null
+            return {
+              clipId: id,
+              originStart: origin.start,
+              originTrackId: origin.trackId,
+              duration: c.duration,
+              mediaType: c.type,
+            }
+          })
+          .filter((m): m is NonNullable<typeof m> => m != null)
+
+        // Prefer the nearest valid slot for the anchor (can jump into earlier
+        // gaps), then keep the group rigid relative to that delta.
+        const anchorTargetTrack = shiftTrackId(
+          anchor.type,
+          active.origins[active.clipId]?.trackId ?? active.originTrackId,
+          trackDelta
+        )
+        const anchorTargetStart = resolveNonOverlappingStart(
+          allClips,
+          anchorTargetTrack,
+          anchor.duration,
+          snappedStart,
+          active.movingIds
+        )
+        const groupDelta = anchorTargetStart - originStart
+
+        const placements = resolveRigidGroupPlacement(
+          allClips,
+          moving,
+          groupDelta,
+          (mediaType, originTrackId, delta) =>
+            shiftTrackId(mediaType, originTrackId, delta),
+          trackDelta,
+          active.clipId
+        )
+
+        return placements.map((p) => {
+          const c = allClips.find((clip) => clip.id === p.clipId)!
+          return {
+            clipId: p.clipId,
+            start: p.start,
+            trackId: p.trackId,
+            duration: c.duration,
+            mediaIn: c.mediaIn,
+          }
+        })
       }
 
       const origin = active.origin
@@ -432,13 +718,15 @@ export function Timeline({
           origin,
           snapToFrame(timeFromClientX(clientX))
         )
-        return {
-          clipId: origin.id,
-          start: trimmed.start,
-          trackId: origin.trackId,
-          duration: trimmed.duration,
-          mediaIn: trimmed.mediaIn,
-        }
+        return [
+          {
+            clipId: origin.id,
+            start: trimmed.start,
+            trackId: origin.trackId,
+            duration: trimmed.duration,
+            mediaIn: trimmed.mediaIn,
+          },
+        ]
       }
 
       const trimmed = resolveRightTrim(
@@ -446,54 +734,62 @@ export function Timeline({
         origin,
         snapToFrame(timeFromClientX(clientX))
       )
-      return {
-        clipId: origin.id,
-        start: origin.start,
-        trackId: origin.trackId,
-        duration: trimmed.duration,
-        mediaIn: origin.mediaIn,
-      }
+      return [
+        {
+          clipId: origin.id,
+          start: origin.start,
+          trackId: origin.trackId,
+          duration: trimmed.duration,
+          mediaIn: origin.mediaIn,
+        },
+      ]
     }
 
     const onMove = (event: PointerEvent) => {
-      const next = computePreview(event.clientX, event.clientY)
+      const next = computePreviews(event.clientX, event.clientY)
       if (next) {
-        previewRef.current = next
-        setPreview(next)
+        previewsRef.current = next
+        setPreviews(next)
       }
     }
 
     const onUp = (event: PointerEvent) => {
       const active = dragRef.current
       const final =
-        computePreview(event.clientX, event.clientY) ?? previewRef.current
+        computePreviews(event.clientX, event.clientY) ?? previewsRef.current
       setDrag(null)
-      setPreview(null)
-      previewRef.current = null
-      if (!active || !final) return
+      setPreviews(null)
+      previewsRef.current = null
+      if (!active || !final || final.length === 0) return
 
       if (active.kind === "move") {
-        const original = clipsRef.current.find((c) => c.id === final.clipId)
-        if (
-          original &&
-          original.trackId === final.trackId &&
-          Math.abs(original.start - final.start) < 1e-6
-        ) {
-          return
-        }
-        onMoveClipRef.current({
-          clipId: final.clipId,
-          trackId: final.trackId,
-          start: snapToFrame(final.start),
-        })
+        const moves = final
+          .map((p) => {
+            const original = clipsRef.current.find((c) => c.id === p.clipId)
+            if (!original) return null
+            if (
+              original.trackId === p.trackId &&
+              Math.abs(original.start - p.start) < 1e-6
+            ) {
+              return null
+            }
+            return {
+              clipId: p.clipId,
+              trackId: p.trackId,
+              start: snapToFrame(p.start),
+            }
+          })
+          .filter((m): m is NonNullable<typeof m> => m != null)
+        if (moves.length > 0) onMoveClipsRef.current(moves)
         return
       }
 
+      const only = final[0]!
       onTrimClipRef.current({
-        clipId: final.clipId,
-        start: snapToFrame(final.start),
-        duration: snapToFrame(final.duration),
-        mediaIn: snapToFrame(final.mediaIn),
+        clipId: only.clipId,
+        start: snapToFrame(only.start),
+        duration: snapToFrame(only.duration),
+        mediaIn: snapToFrame(only.mediaIn),
       })
     }
 
@@ -505,7 +801,6 @@ export function Timeline({
       window.removeEventListener("pointerup", onUp)
       window.removeEventListener("pointercancel", onUp)
     }
-    // trackIdFromClientY / timeFromClientX close over pixelsPerSecond & tracks
     // eslint-disable-next-line react-hooks/exhaustive-deps -- drag session keyed on `drag`
   }, [drag, pixelsPerSecond, tracks])
 
@@ -536,19 +831,20 @@ export function Timeline({
         onRemoveTransition(selectedTransitionId)
         return
       }
-      if (!selectedClipId) return
+      if (selectedClipIds.length === 0) return
       event.preventDefault()
-      onDeleteClip(selectedClipId)
+      onDeleteClips(selectedClipIds)
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [
     clips,
     currentTime,
-    onDeleteClip,
+    onDeleteClips,
     onRemoveTransition,
     onSplitClip,
     selectedClipId,
+    selectedClipIds,
     selectedTransitionId,
   ])
 
@@ -556,6 +852,29 @@ export function Timeline({
     ? clips.find((c) => c.id === selectedClipId)
     : null
   const splitEnabled = canSplitClipAtTime(selectedClip, currentTime)
+
+  const marqueeBox = useMemo(() => {
+    if (!marquee?.active || !trackAreaRef.current) return null
+    const el = trackAreaRef.current
+    const rect = el.getBoundingClientRect()
+    const x0 =
+      marquee.originClientX - rect.left + el.scrollLeft
+    const y0 =
+      marquee.originClientY - rect.top + el.scrollTop
+    const x1 = marquee.clientX - rect.left + el.scrollLeft
+    const y1 = marquee.clientY - rect.top + el.scrollTop
+    return {
+      left: Math.min(x0, x1),
+      top: Math.min(y0, y1),
+      width: Math.abs(x1 - x0),
+      height: Math.abs(y1 - y0),
+    }
+  }, [marquee])
+
+  const movingIdSet = useMemo(() => {
+    if (drag?.kind !== "move") return null
+    return new Set(drag.movingIds)
+  }, [drag])
 
   return (
     <div className="flex h-full min-h-0 flex-col border-t border-border bg-background">
@@ -570,13 +889,17 @@ export function Timeline({
                 variant="ghost"
                 size="icon-xs"
                 aria-label="Delete selected"
-                disabled={!selectedClipId && !selectedTransitionId}
+                disabled={
+                  selectedClipIds.length === 0 && !selectedTransitionId
+                }
                 onClick={() => {
                   if (selectedTransitionId) {
                     onRemoveTransition(selectedTransitionId)
                     return
                   }
-                  if (selectedClipId) onDeleteClip(selectedClipId)
+                  if (selectedClipIds.length > 0) {
+                    onDeleteClips(selectedClipIds)
+                  }
                 }}
               />
             }
@@ -639,17 +962,11 @@ export function Timeline({
           ref={trackAreaRef}
           className={cn(
             "relative select-none",
+            (drag || marquee?.active) && "cursor-crosshair",
             drag && "cursor-grabbing"
           )}
           style={{ minWidth: LABEL_WIDTH + timelineWidth }}
-          onPointerDown={(e) => {
-            if (drag) return
-            if ((e.target as HTMLElement).closest("[data-clip]")) return
-            if ((e.target as HTMLElement).closest("[data-transition]")) return
-            handleSeekFromPointer(e.clientX)
-            onSelectClip(null)
-            onSelectTransition(null)
-          }}
+          onPointerDown={beginMarquee}
           onDragLeave={() => {
             setDropTargetTrackId(null)
             setTransitionDropHint(null)
@@ -700,6 +1017,7 @@ export function Timeline({
                 onDrop={(e) => handleTrackDrop(e, track.id)}
               >
                 <div
+                  data-track-label
                   className="sticky left-0 z-10 flex shrink-0 items-center justify-center border-r border-border bg-muted/30"
                   style={{ width: LABEL_WIDTH }}
                 >
@@ -721,8 +1039,9 @@ export function Timeline({
                   }
                 >
                   {trackClips.map((clip) => {
-                    const isActive =
-                      drag?.clipId === clip.id || selectedClipId === clip.id
+                    const isSelected = selectedClipIdSet.has(clip.id)
+                    const isMoving = movingIdSet?.has(clip.id) ?? false
+                    const isActive = isMoving || isSelected
                     const fadeOutHint = clip.fadeOut ?? 0
                     const incomingTransition = displayClips.find(
                       (c) => c.transitionOut?.toClipId === clip.id
@@ -753,12 +1072,12 @@ export function Timeline({
                         data-clip
                         className={cn(
                           "absolute top-1 bottom-1 flex touch-none flex-col overflow-hidden rounded-md border text-left outline-none",
-                          drag?.clipId === clip.id
+                          isMoving
                             ? "z-20"
-                            : selectedClipId === clip.id
+                            : isSelected
                               ? "z-10"
                               : "",
-                          selectedClipId === clip.id
+                          isSelected
                             ? "border-foreground/40 ring-2 ring-ring/40"
                             : "border-black/20 hover:brightness-110"
                         )}
@@ -772,7 +1091,7 @@ export function Timeline({
                         <div
                           className={cn(
                             "relative z-2 flex shrink-0 items-center gap-1 overflow-hidden bg-black/25 px-1.5",
-                            drag?.kind === "move" && drag.clipId === clip.id
+                            drag?.kind === "move" && isMoving
                               ? "cursor-grabbing"
                               : "cursor-grab"
                           )}
@@ -797,7 +1116,7 @@ export function Timeline({
                         <div
                           className={cn(
                             "relative min-h-0 flex-1 overflow-hidden",
-                            drag?.kind === "move" && drag.clipId === clip.id
+                            drag?.kind === "move" && isMoving
                               ? "cursor-grabbing"
                               : "cursor-grab"
                           )}
@@ -915,7 +1234,7 @@ export function Timeline({
                         selected={selectedTransitionId === from.id}
                         onSelect={(id) => {
                           onSelectTransition(id)
-                          onSelectClip(null)
+                          onSelectClips([])
                         }}
                         onDropTransition={onDropTransition}
                       />
@@ -955,6 +1274,18 @@ export function Timeline({
           >
             <div className="absolute top-0 -left-[5px] size-0 border-x-[5px] border-t-[7px] border-x-transparent border-t-red-500" />
           </div>
+
+          {marqueeBox ? (
+            <div
+              className="pointer-events-none absolute z-40 border border-sky-400/80 bg-sky-400/15"
+              style={{
+                left: marqueeBox.left,
+                top: marqueeBox.top,
+                width: marqueeBox.width,
+                height: marqueeBox.height,
+              }}
+            />
+          ) : null}
         </div>
       </ScrollArea>
     </div>

@@ -64,7 +64,10 @@ export function Editor() {
   const [mediaItems, setMediaItems] = useState<MediaItem[]>([])
   const [mediaLoading, setMediaLoading] = useState(true)
   const [selectedMediaId, setSelectedMediaId] = useState<string | null>(null)
-  const [selectedClipId, setSelectedClipId] = useState<string | null>(null)
+  /** Multi-select; effects / split / preview overlay use a single id only. */
+  const [selectedClipIds, setSelectedClipIds] = useState<string[]>([])
+  const selectedClipId =
+    selectedClipIds.length === 1 ? selectedClipIds[0]! : null
   const [selectedTransitionId, setSelectedTransitionId] = useState<
     string | null
   >(null)
@@ -224,12 +227,14 @@ export function Editor() {
   const constrainPlacement = useCallback(
     ({
       clipId,
+      excludeClipIds,
       trackId,
       start,
       duration: clipDuration,
       mediaType,
     }: {
       clipId?: string
+      excludeClipIds?: string[]
       trackId: string
       start: number
       duration: number
@@ -243,7 +248,7 @@ export function Editor() {
           resolvedTrackId,
           clipDuration,
           start,
-          clipId
+          excludeClipIds ?? clipId
         ),
       }
     },
@@ -303,7 +308,7 @@ export function Editor() {
       }
 
       setClips((prev) => reconcileTransitions([...prev, clip]))
-      setSelectedClipId(clipId)
+      setSelectedClipIds([clipId])
       setSelectedMediaId(media.id)
       setIsPlaying(false)
       setCurrentTime(clip.start)
@@ -338,47 +343,30 @@ export function Editor() {
     return resolution.width / resolution.height
   }, [clips, resolution.height, resolution.width, selectedClipId])
 
-  const handleMoveClip = useCallback(
-    ({
-      clipId,
-      trackId,
-      start,
-    }: {
-      clipId: string
-      trackId: string
-      start: number
-    }) => {
+  const handleMoveClips = useCallback(
+    (
+      moves: Array<{
+        clipId: string
+        trackId: string
+        start: number
+      }>
+    ) => {
+      if (moves.length === 0) return
       setClips((prev) => {
-        const moving = prev.find((clip) => clip.id === clipId)
-        if (!moving) return prev
-
-        const placement = {
-          trackId: resolveTrackId(moving.type, trackId),
-          start: resolveNonOverlappingStart(
-            prev,
-            resolveTrackId(moving.type, trackId),
-            moving.duration,
-            start,
-            clipId
-          ),
-        }
-
-        if (
-          placement.start === moving.start &&
-          placement.trackId === moving.trackId
-        ) {
-          return prev
-        }
-
+        const byId = new Map(moves.map((m) => [m.clipId, m]))
+        let changed = false
         const moved = prev.map((clip) => {
-          if (clip.id !== clipId) return clip
-          return {
-            ...clip,
-            start: placement.start,
-            trackId: placement.trackId,
+          const m = byId.get(clip.id)
+          if (!m) return clip
+          const trackId = resolveTrackId(clip.type, m.trackId)
+          const start = snapToFrame(m.start)
+          if (trackId === clip.trackId && Math.abs(start - clip.start) < 1e-6) {
+            return clip
           }
+          changed = true
+          return { ...clip, start, trackId }
         })
-        return reconcileTransitions(moved)
+        return changed ? reconcileTransitions(moved) : prev
       })
     },
     [resolveTrackId]
@@ -422,13 +410,17 @@ export function Editor() {
     []
   )
 
-  const handleDeleteClip = useCallback((clipId: string) => {
-    setClips((prev) =>
-      clearTransitionsInvolving(prev, clipId).filter(
-        (clip) => clip.id !== clipId
-      )
-    )
-    setSelectedClipId((current) => (current === clipId ? null : current))
+  const handleDeleteClips = useCallback((clipIds: string[]) => {
+    if (clipIds.length === 0) return
+    const idSet = new Set(clipIds)
+    setClips((prev) => {
+      let next = prev
+      for (const id of idSet) {
+        next = clearTransitionsInvolving(next, id)
+      }
+      return next.filter((clip) => !idSet.has(clip.id))
+    })
+    setSelectedClipIds((current) => current.filter((id) => !idSet.has(id)))
   }, [])
 
   const handleSplitClip = useCallback(() => {
@@ -483,7 +475,7 @@ export function Editor() {
           return
         }
         setClips(result.clips)
-        setSelectedClipId(null)
+        setSelectedClipIds([])
         setSelectedTransitionId(junction.from.id)
         toast.success(`${transitionLabel(type)} applied`)
         return
@@ -502,7 +494,7 @@ export function Editor() {
         return
       }
       setClips(result.clips)
-      setSelectedClipId(null)
+      setSelectedClipIds([])
       setSelectedTransitionId(junction.from.id)
       toast.success(
         `${transitionLabel(type)} ${snapToFrame(transitionDuration)}s applied`
@@ -629,7 +621,7 @@ export function Editor() {
           return next
         })
       )
-      setSelectedClipId(clipId)
+      setSelectedClipIds([clipId])
     },
     [clips, resolution.height, resolution.width]
   )
@@ -695,14 +687,26 @@ export function Editor() {
     }
   }, [clips, selectedTransitionId])
 
-  const selectClip = useCallback((id: string | null) => {
-    setSelectedClipId(id)
-    if (id) setSelectedTransitionId(null)
+  // Drop stale clip selection if clips were removed.
+  useEffect(() => {
+    setSelectedClipIds((ids) => {
+      const next = ids.filter((id) => clips.some((c) => c.id === id))
+      return next.length === ids.length ? ids : next
+    })
+  }, [clips])
+
+  const selectClips = useCallback((ids: string[]) => {
+    setSelectedClipIds(ids)
+    if (ids.length > 0) setSelectedTransitionId(null)
   }, [])
+
+  const selectClip = useCallback((id: string | null) => {
+    selectClips(id ? [id] : [])
+  }, [selectClips])
 
   const selectTransition = useCallback((fromClipId: string | null) => {
     setSelectedTransitionId(fromClipId)
-    if (fromClipId) setSelectedClipId(null)
+    if (fromClipId) setSelectedClipIds([])
   }, [])
 
   const handleRemoveTransition = useCallback((fromClipId: string) => {
@@ -846,7 +850,7 @@ export function Editor() {
         previousResolutionRef.current = imported.resolution
         setResolution(imported.resolution)
         setClips(reconcileTransitions(imported.clips))
-        setSelectedClipId(null)
+        setSelectedClipIds([])
         setSelectedTransitionId(null)
         setIsPlaying(false)
         setCurrentTime(0)
@@ -976,14 +980,14 @@ export function Editor() {
               clips={clips}
               duration={timelineDuration}
               currentTime={currentTime}
-              selectedClipId={selectedClipId}
+              selectedClipIds={selectedClipIds}
               selectedTransitionId={selectedTransitionId}
               pixelsPerSecond={pixelsPerSecond}
               spritesByPath={spritesByPath}
               thumbsByPath={thumbsByPath}
               aspectsByPath={aspectsByPath}
               onSeek={seek}
-              onSelectClip={selectClip}
+              onSelectClips={selectClips}
               onSelectTransition={selectTransition}
               onZoom={(delta) =>
                 setPixelsPerSecond((pps) =>
@@ -993,11 +997,11 @@ export function Editor() {
               onDropMedia={handleDropMedia}
               onDropTransition={handleDropTransition}
               onRemoveTransition={handleRemoveTransition}
-              onMoveClip={handleMoveClip}
+              onMoveClips={handleMoveClips}
               onTrimClip={handleTrimClip}
-              onDeleteClip={handleDeleteClip}
+              onDeleteClips={handleDeleteClips}
               onSplitClip={handleSplitClip}
-              constrainPlacement={constrainPlacement}
+              resolveTrackId={resolveTrackId}
             />
           </ResizablePanel>
         </ResizablePanelGroup>
