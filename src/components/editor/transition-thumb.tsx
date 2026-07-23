@@ -37,6 +37,18 @@ function IncomingLayer({ type }: { type: TransitionType }) {
     )
   }
 
+  if (type === "slide") {
+    return (
+      <div
+        data-incoming
+        className={common}
+        style={{ animation: `weave-thumb-slide-in ${anim}` }}
+      >
+        <Panel letter="B" tone="orange" />
+      </div>
+    )
+  }
+
   if (type === "wipe") {
     return (
       <div
@@ -81,6 +93,22 @@ function IncomingLayer({ type }: { type: TransitionType }) {
   )
 }
 
+function OutgoingLayer({ type }: { type: TransitionType }) {
+  if (type === "slide") {
+    return (
+      <div
+        data-outgoing
+        className="absolute inset-0"
+        style={{ animation: "weave-thumb-slide-out 2s linear infinite" }}
+      >
+        <Panel letter="A" tone="blue" />
+      </div>
+    )
+  }
+
+  return <Panel letter="A" tone="blue" />
+}
+
 /** Looping A→B preview thumb for the transitions gallery. */
 export function TransitionThumb({
   type,
@@ -97,7 +125,7 @@ export function TransitionThumb({
       )}
       aria-hidden
     >
-      <Panel letter="A" tone="blue" />
+      <OutgoingLayer type={type} />
       <IncomingLayer type={type} />
     </div>
   )

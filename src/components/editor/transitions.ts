@@ -7,9 +7,14 @@ export const DEFAULT_FADE_DURATION = 0.5
 export const MAX_FADE_DURATION = 4
 export const DEFAULT_CROSSFADE_DURATION = 0.5
 
-export type TransitionType = "crossfade" | "wipe" | "smoothwipe" | "iris"
+export type TransitionType =
+  | "crossfade"
+  | "wipe"
+  | "smoothwipe"
+  | "iris"
+  | "slide"
 
-/** Wipe / smoothwipe direction (incoming reveal travels this way). */
+/** Wipe / smoothwipe / slide direction. */
 export type WipeDirection = "left" | "right" | "up" | "down"
 
 export const WIPE_DIRECTIONS: Array<{
@@ -34,7 +39,7 @@ export type ClipTransitionOut = {
   type: TransitionType
   duration: number
   toClipId: string
-  /** Wipe / smoothwipe only */
+  /** Wipe / smoothwipe / slide only */
   direction?: WipeDirection
 }
 
@@ -51,6 +56,14 @@ export const CROSSFADE_TRANSITION: TransitionGalleryItem = {
   type: "crossfade",
   label: "Crossfade",
   duration: DEFAULT_CROSSFADE_DURATION,
+}
+
+export const SLIDE_TRANSITION: TransitionGalleryItem = {
+  id: "slide",
+  type: "slide",
+  label: "Slide",
+  duration: DEFAULT_CROSSFADE_DURATION,
+  direction: DEFAULT_WIPE_DIRECTION,
 }
 
 export const WIPE_TRANSITION: TransitionGalleryItem = {
@@ -78,6 +91,7 @@ export const IRIS_TRANSITION: TransitionGalleryItem = {
 
 export const TRANSITION_GALLERY: TransitionGalleryItem[] = [
   CROSSFADE_TRANSITION,
+  SLIDE_TRANSITION,
   WIPE_TRANSITION,
   SMOOTH_WIPE_TRANSITION,
   IRIS_TRANSITION,
@@ -88,6 +102,7 @@ const TRANSITION_TYPES = new Set<TransitionType>([
   "wipe",
   "smoothwipe",
   "iris",
+  "slide",
 ])
 
 export function isTransitionType(value: unknown): value is TransitionType {
@@ -104,11 +119,13 @@ export function normalizeTransitionType(
 }
 
 export function usesWipeDirection(type: TransitionType): boolean {
-  return type === "wipe" || type === "smoothwipe"
+  return type === "wipe" || type === "smoothwipe" || type === "slide"
 }
 
 export function transitionLabel(type: TransitionType): string {
   switch (type) {
+    case "slide":
+      return "Slide"
     case "wipe":
       return "Wipe"
     case "smoothwipe":
@@ -522,8 +539,8 @@ export function removeCrossfade(
 }
 
 /**
- * Effective fade-in/out. Only crossfade boosts incoming fade-in;
- * wipe/iris use spatial alpha instead.
+ * Effective fade-in/out. Crossfade boosts incoming fade-in;
+ * wipe/iris/slide use spatial motion/alpha instead.
  */
 export function effectiveClipFades(
   clip: Pick<TimelineClip, "id" | "fadeIn" | "fadeOut" | "transitionOut">,

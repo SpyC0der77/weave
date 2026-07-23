@@ -28,10 +28,10 @@ export type CompositionClipLayout = {
 }
 
 export type CompositionTransitionOut = {
-  type: "crossfade" | "wipe" | "smoothwipe" | "iris" | "radial"
+  type: "crossfade" | "wipe" | "smoothwipe" | "iris" | "radial" | "slide"
   duration: number
   toClipId: string
-  /** Wipe / smoothwipe direction */
+  /** Wipe / smoothwipe / slide direction */
   direction?: "left" | "right" | "up" | "down"
 }
 
@@ -235,6 +235,110 @@ export function compositionClipOpacity(
   return Math.min(1, Math.max(0, opacity))
 }
 
+/** Shared time window for a slide between two linked clips. */
+function slideOverlapWindow(
+  clip: CompositionClip,
+  siblings: CompositionClip[]
+): {
+  overlapStart: number
+  overlapEnd: number
+  direction: NonNullable<CompositionTransitionOut["direction"]>
+  role: "in" | "out"
+} | null {
+  if (clip.transitionOut?.type === "slide") {
+    const to = siblings.find((c) => c.id === clip.transitionOut!.toClipId)
+    if (!to || !(clip.transitionOut.duration > 0)) return null
+    const overlapStart = Math.max(clip.start, to.start)
+    const overlapEnd = Math.min(clip.end, to.end)
+    if (overlapEnd - overlapStart <= 0) return null
+    return {
+      overlapStart,
+      overlapEnd,
+      direction: clip.transitionOut.direction ?? "left",
+      role: "out",
+    }
+  }
+
+  const from = siblings.find((c) => c.transitionOut?.toClipId === clip.id)
+  if (!from?.transitionOut || from.transitionOut.type !== "slide") return null
+  if (!(from.transitionOut.duration > 0)) return null
+  const overlapStart = Math.max(from.start, clip.start)
+  const overlapEnd = Math.min(from.end, clip.end)
+  if (overlapEnd - overlapStart <= 0) return null
+  return {
+    overlapStart,
+    overlapEnd,
+    direction: from.transitionOut.direction ?? "left",
+    role: "in",
+  }
+}
+
+/** True while this clip is inside a slide overlap window. */
+export function compositionClipInSlideOverlap(
+  clip: CompositionClip,
+  currentTime: number,
+  siblings: CompositionClip[]
+): boolean {
+  const win = slideOverlapWindow(clip, siblings)
+  if (!win) return false
+  return currentTime >= win.overlapStart && currentTime < win.overlapEnd
+}
+
+/**
+ * Pixel offset for slide transitions (push). Both clips share the same
+ * overlap progress so they move together (not one-then-the-other).
+ */
+export function compositionClipSlideOffset(
+  clip: CompositionClip,
+  currentTime: number,
+  siblings: CompositionClip[],
+  compositionWidth: number,
+  compositionHeight: number
+): { x: number; y: number } {
+  const win = slideOverlapWindow(clip, siblings)
+  if (!win) return { x: 0, y: 0 }
+  const p = slideProgress(currentTime, win.overlapStart, win.overlapEnd)
+  return slideOffsetForProgress(
+    win.direction,
+    p,
+    win.role,
+    compositionWidth,
+    compositionHeight
+  )
+}
+
+/** 0 before overlap, 0→1 during, 1 after — shared by both slide participants. */
+function slideProgress(
+  currentTime: number,
+  overlapStart: number,
+  overlapEnd: number
+): number {
+  const span = overlapEnd - overlapStart
+  if (span <= 0) return 0
+  if (currentTime <= overlapStart) return 0
+  if (currentTime >= overlapEnd) return 1
+  return (currentTime - overlapStart) / span
+}
+
+function slideOffsetForProgress(
+  direction: NonNullable<CompositionTransitionOut["direction"]>,
+  p: number,
+  role: "in" | "out",
+  compositionWidth: number,
+  compositionHeight: number
+): { x: number; y: number } {
+  // Push: outgoing exits in `direction`, incoming enters from the opposite side.
+  const axis =
+    direction === "left" || direction === "right"
+      ? compositionWidth
+      : compositionHeight
+  const signed = role === "out" ? -p : 1 - p
+  if (direction === "left") return { x: signed * axis, y: 0 }
+  if (direction === "right") return { x: -signed * axis, y: 0 }
+  if (direction === "up") return { x: 0, y: signed * axis }
+  return { x: 0, y: -signed * axis }
+}
+
 /**
  * CSS mask for wipe / smoothwipe / iris on the incoming clip during the
  * overlap. Empty after the transition window (fully revealed).
@@ -245,7 +349,13 @@ export function compositionClipRevealMask(
   siblings: CompositionClip[]
 ): { maskImage: string; WebkitMaskImage: string } | null {
   const transition = incomingTransitionFor(clip, siblings)
-  if (!transition || transition.type === "crossfade") return null
+  if (
+    !transition ||
+    transition.type === "crossfade" ||
+    transition.type === "slide"
+  ) {
+    return null
+  }
 
   const t = currentTime - clip.start
   if (t < 0) return null

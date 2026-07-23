@@ -215,8 +215,7 @@ function buildLayoutScaleFilter(layout) {
 function effectiveFades(clip, siblings) {
   let fadeIn = Number(clip.fadeIn) > 0 ? Number(clip.fadeIn) : 0
   let fadeOut = Number(clip.fadeOut) > 0 ? Number(clip.fadeOut) : 0
-  // Crossfade only: fade the incoming clip in over an opaque outgoing clip.
-  // Wipe / iris use spatial alpha instead (buildRevealFilter).
+  // Crossfade: fade the incoming clip in. Wipe / iris / slide use spatial effects.
   const incoming = siblings.find((c) => c.transitionOut?.toClipId === clip.id)
   if (
     incoming?.transitionOut?.type === "crossfade" &&
@@ -334,7 +333,13 @@ function pushPreparedAudio({
  * Uses geq + T (clip-local seconds before setpts). After duration, fully opaque.
  */
 function buildRevealFilter(transition) {
-  if (!transition || transition.type === "crossfade") return ""
+  if (
+    !transition ||
+    transition.type === "crossfade" ||
+    transition.type === "slide"
+  ) {
+    return ""
+  }
   const d = Number(transition.duration)
   if (!(d > 0.001)) return ""
   const ds = ffFloat(d)
@@ -390,6 +395,84 @@ function buildRevealFilter(transition) {
   }
 
   return `geq=lum='p(X,Y)':a='${aExpr}'`
+}
+
+/** Shared overlap progress expression for both slide participants. */
+function slideOverlapProgressExpr(a, b) {
+  const overlapStart = Math.max(a.start, b.start)
+  const overlapEnd = Math.min(a.end, b.end)
+  const span = overlapEnd - overlapStart
+  if (!(span > 0)) return null
+  return `min(1\\,max(0\\,(t-${ffFloat(overlapStart)})/${ffFloat(span)}))`
+}
+
+/** Overlay x/y expressions for slide (eval=frame). */
+function slideOverlayPosition(clip, siblings, layout, compW, compH) {
+  const lx = layout.x
+  const ly = layout.y
+
+  if (clip.transitionOut?.type === "slide" && clip.transitionOut.duration > 0) {
+    const to = siblings.find((c) => c.id === clip.transitionOut.toClipId)
+    if (!to) return { x: String(lx), y: String(ly), dynamic: false }
+    const p = slideOverlapProgressExpr(clip, to)
+    if (!p) return { x: String(lx), y: String(ly), dynamic: false }
+    return slideOverlayExprs(
+      clip.transitionOut.direction || "left",
+      p,
+      "out",
+      lx,
+      ly,
+      compW,
+      compH
+    )
+  }
+
+  const from = siblings.find((c) => c.transitionOut?.toClipId === clip.id)
+  if (from?.transitionOut?.type === "slide" && from.transitionOut.duration > 0) {
+    const p = slideOverlapProgressExpr(from, clip)
+    if (!p) return { x: String(lx), y: String(ly), dynamic: false }
+    return slideOverlayExprs(
+      from.transitionOut.direction || "left",
+      p,
+      "in",
+      lx,
+      ly,
+      compW,
+      compH
+    )
+  }
+
+  return { x: String(lx), y: String(ly), dynamic: false }
+}
+
+function slideOverlayExprs(direction, p, role, lx, ly, compW, compH) {
+  const signed = role === "out" ? `-(${p})` : `(1-(${p}))`
+  if (direction === "left") {
+    return {
+      x: `${lx}+(${compW})*(${signed})`,
+      y: String(ly),
+      dynamic: true,
+    }
+  }
+  if (direction === "right") {
+    return {
+      x: `${lx}-(${compW})*(${signed})`,
+      y: String(ly),
+      dynamic: true,
+    }
+  }
+  if (direction === "up") {
+    return {
+      x: String(lx),
+      y: `${ly}+(${compH})*(${signed})`,
+      dynamic: true,
+    }
+  }
+  return {
+    x: String(lx),
+    y: `${ly}-(${compH})*(${signed})`,
+    dynamic: true,
+  }
 }
 
 /** Shape mask inside the layout box (alpha only). Preserves prior alpha. */
@@ -545,7 +628,20 @@ function buildSinglePassJob(doc, mediaRoot, outPath) {
         `,setpts=PTS-STARTPTS+${ffFloat(clip.start)}/TB` +
         `[${label}]`
     )
-    preparedVideoLabels.push({ label, x: layout.x, y: layout.y })
+
+    const overlayPos = slideOverlayPosition(
+      clip,
+      allVisualClips,
+      layout,
+      width,
+      height
+    )
+    preparedVideoLabels.push({
+      label,
+      x: overlayPos.x,
+      y: overlayPos.y,
+      dynamic: overlayPos.dynamic,
+    })
 
     // Mix embedded video audio (same input) with transition-aware afades.
     if (clip.type === "video" && mediaHasAudio(mediaPath)) {
@@ -568,11 +664,12 @@ function buildSinglePassJob(doc, mediaRoot, outPath) {
     filterParts.push(`[0:v]null[outv]`)
   } else {
     let last = "0:v"
-    preparedVideoLabels.forEach(({ label, x, y }, index) => {
+    preparedVideoLabels.forEach(({ label, x, y, dynamic }, index) => {
       const outLabel =
         index === preparedVideoLabels.length - 1 ? "outv" : `vt${index}`
+      const evalMode = dynamic ? ":eval=frame" : ""
       filterParts.push(
-        `[${last}][${label}]overlay=${x}:${y}:eof_action=pass:format=auto[${outLabel}]`
+        `[${last}][${label}]overlay=x='${x}':y='${y}'${evalMode}:eof_action=pass:format=auto[${outLabel}]`
       )
       last = outLabel
     })

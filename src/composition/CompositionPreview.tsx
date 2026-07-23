@@ -9,8 +9,10 @@ import {
 } from "./eq"
 import {
   compositionClipAudioGain,
+  compositionClipInSlideOverlap,
   compositionClipOpacity,
   compositionClipRevealMask,
+  compositionClipSlideOffset,
   previewStackZIndex,
   resolveClipLayout,
   type CompositionClip,
@@ -74,10 +76,21 @@ function layoutStyle(
 ): CSSProperties {
   const layout = resolveClipLayout(clip, compositionWidth, compositionHeight)
   const reveal = compositionClipRevealMask(clip, currentTime, siblings)
+  const slide = compositionClipSlideOffset(
+    clip,
+    currentTime,
+    siblings,
+    compositionWidth,
+    compositionHeight
+  )
+  // Position via left/top (not transform) so both slide participants stay
+  // locked to the same overlap clock without compositor lag.
+  const x = layout.x + slide.x
+  const y = layout.y + slide.y
   return {
     position: "absolute",
-    left: `${(layout.x / compositionWidth) * 100}%`,
-    top: `${(layout.y / compositionHeight) * 100}%`,
+    left: `${(x / compositionWidth) * 100}%`,
+    top: `${(y / compositionHeight) * 100}%`,
     width: `${(layout.width / compositionWidth) * 100}%`,
     height: `${(layout.height / compositionHeight) * 100}%`,
     zIndex,
@@ -365,10 +378,18 @@ export function CompositionPreview({
       <ClipEqSvgFilters clips={allVisual} />
       {allVisual.map((clip) => {
         const src = resolveSrc(clip.path)
-        const activeNow = isClipActive(clip, currentTime)
-        const opacity = activeNow
-          ? compositionClipOpacity(clip, currentTime, allVisual)
-          : 0
+        const inSlide = compositionClipInSlideOverlap(
+          clip,
+          currentTime,
+          allVisual
+        )
+        const activeNow = isClipActive(clip, currentTime) || inSlide
+        // Slide keeps both clips fully opaque while they move together.
+        const opacity = !activeNow
+          ? 0
+          : inSlide
+            ? 1
+            : compositionClipOpacity(clip, currentTime, allVisual)
         const audioGain = activeNow
           ? compositionClipAudioGain(clip, currentTime, allVisual)
           : 0

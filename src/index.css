@@ -139,6 +139,24 @@
     opacity: 1;
   }
 }
+@keyframes weave-thumb-slide-in {
+  0% {
+    transform: translateX(100%);
+  }
+  70%,
+  100% {
+    transform: translateX(0);
+  }
+}
+@keyframes weave-thumb-slide-out {
+  0% {
+    transform: translateX(0);
+  }
+  70%,
+  100% {
+    transform: translateX(-100%);
+  }
+}
 @keyframes weave-thumb-wipe {
   0% {
     clip-path: inset(0 100% 0 0);
@@ -170,9 +188,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .weave-transition-thumb [data-incoming] {
+  .weave-transition-thumb [data-incoming],
+  .weave-transition-thumb [data-outgoing] {
     animation: none !important;
     opacity: 1 !important;
+    transform: none !important;
     clip-path: none !important;
     -webkit-mask-image: none !important;
     mask-image: none !important;

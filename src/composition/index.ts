@@ -15,6 +15,8 @@ export {
   compositionClipDuration,
   compositionClipOpacity,
   compositionClipRevealMask,
+  compositionClipInSlideOverlap,
+  compositionClipSlideOffset,
   effectiveAudioFades,
   effectiveCompositionFades,
   getActiveClipsAtTime,
