@@ -18,9 +18,21 @@ export type MediaItem = {
   /** Browser-resolvable URL for previews / scrubbing */
   src: string
   thumbnail?: string
+  /** Filmstrip sprite for timeline micro-thumbs (video). */
+  sprite?: MediaSpriteSheet
   /** Intrinsic pixel size for video/image (used for layout aspect lock) */
   width?: number
   height?: number
+}
+
+/** Pre-baked 1fps sprite sheet + VTT metadata for timeline filmstrips. */
+export type MediaSpriteSheet = {
+  url: string
+  tileWidth: number
+  tileHeight: number
+  frameCount: number
+  /** Seconds covered by each tile (always 1 from the generator). */
+  interval: number
 }
 
 export type ClipLayout = CompositionClipLayout

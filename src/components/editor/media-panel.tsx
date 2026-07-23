@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { setMediaDragData } from "@/lib/media-library"
+import { setMediaDragData, mediaThumbUrl } from "@/lib/media-library"
 import { cn } from "@/lib/utils"
 
 import { TransitionThumb } from "./transition-thumb"
@@ -38,22 +38,20 @@ function MediaIcon({ type }: { type: MediaType }) {
 }
 
 function MediaThumb({ item }: { item: MediaItem }) {
+  const [thumbFailed, setThumbFailed] = useState(false)
+  // Prefer bundled thumb; otherwise derive from filename (same layout as the script).
+  const thumbSrc =
+    item.thumbnail ?? mediaThumbUrl(item.name) ?? undefined
+
   return (
     <div className="relative aspect-video overflow-hidden rounded-md bg-muted">
-      {item.type === "video" && item.src ? (
-        <video
-          src={item.src}
-          muted
-          playsInline
-          preload="metadata"
-          className="size-full object-cover"
-        />
-      ) : item.type === "image" && item.src ? (
+      {thumbSrc && !thumbFailed ? (
         <img
-          src={item.src}
+          src={thumbSrc}
           alt=""
           className="size-full object-cover"
           draggable={false}
+          onError={() => setThumbFailed(true)}
         />
       ) : (
         <div className="flex size-full items-center justify-center text-muted-foreground">
@@ -168,8 +166,8 @@ function TransitionsLibrary() {
     <ScrollArea className="min-h-0 flex-1">
       <div className="space-y-2 p-3">
         <p className="text-[0.625rem] text-muted-foreground">
-          Drag a transition onto a clip junction, or overlap two clips on the
-          same track (creates a crossfade). Click the overlap to edit.
+          Drag onto a clip junction to add, or onto an existing transition to
+          replace it (overlap stays the same).
         </p>
         {TRANSITION_GALLERY.map((item) => (
           <button

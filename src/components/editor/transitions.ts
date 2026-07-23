@@ -595,6 +595,42 @@ export function updateCrossfadeDuration(
   )
 }
 
+/**
+ * Replace an existing transition's type (and default direction) without
+ * changing overlap duration or clip positions.
+ */
+export function replaceTransitionType(
+  clips: TimelineClip[],
+  fromClipId: string,
+  type: TransitionType,
+  direction?: TransitionDirection
+): { clips: TimelineClip[]; error?: string } {
+  const from = clips.find((c) => c.id === fromClipId)
+  if (!from?.transitionOut) {
+    return { clips, error: "No transition on this clip" }
+  }
+  const existing = from.transitionOut
+  const nextDirection = normalizeTransitionDirection(type, direction)
+  const nextEase = usesTransitionEase(type)
+    ? transitionEaseEnabled(existing.ease)
+    : undefined
+
+  const next = clips.map((clip) => {
+    if (clip.id !== fromClipId || !clip.transitionOut) return clip
+    return {
+      ...clip,
+      transitionOut: {
+        type,
+        duration: existing.duration,
+        toClipId: existing.toClipId,
+        ...(nextDirection ? { direction: nextDirection } : {}),
+        ...(nextEase !== undefined ? { ease: nextEase } : {}),
+      },
+    }
+  })
+  return { clips: next }
+}
+
 /** Update wipe / clockwipe direction without changing duration/overlap. */
 export function updateTransitionDirection(
   clips: TimelineClip[],

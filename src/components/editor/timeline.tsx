@@ -7,7 +7,7 @@ import {
   type DragEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react"
-import { Scissors, Trash2, ZoomIn, ZoomOut } from "lucide-react"
+import { Film, Image, Music2, Scissors, Trash2, ZoomIn, ZoomOut } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -20,7 +20,8 @@ import {
 import { getMediaDragId, MEDIA_DRAG_MIME } from "@/lib/media-library"
 import { cn } from "@/lib/utils"
 
-import { resolveLeftTrim, resolveRightTrim } from "./clip-placement"
+import { resolveLeftTrim, resolveRightTrim, canSplitClipAtTime } from "./clip-placement"
+import { ClipFilmstrip } from "./clip-filmstrip"
 import { TransitionOverlapControl } from "./crossfade-overlap-control"
 import { snapClipStart, snapToFrame } from "./timeline-snap"
 import {
@@ -28,7 +29,7 @@ import {
   getTransitionDragPayload,
   isTransitionDrag,
 } from "./transitions"
-import type { TimelineClip, TimelineTrack } from "./types"
+import type { MediaSpriteSheet, TimelineClip, TimelineTrack } from "./types"
 import { formatTimecode } from "./utils"
 
 type TimelineProps = {
@@ -39,6 +40,12 @@ type TimelineProps = {
   selectedClipId: string | null
   selectedTransitionId: string | null
   pixelsPerSecond: number
+  /** Filmstrip sprites keyed by media path (e.g. media/clip.mp4). */
+  spritesByPath?: Map<string, MediaSpriteSheet>
+  /** Still thumbs for image clips (repeated filmstrip). */
+  thumbsByPath?: Map<string, string>
+  /** Optional width/height aspect for image stills. */
+  aspectsByPath?: Map<string, number>
   onSeek: (time: number) => void
   onSelectClip: (id: string | null) => void
   onSelectTransition: (fromClipId: string | null) => void
@@ -68,6 +75,7 @@ type TimelineProps = {
     mediaIn: number
   }) => void
   onDeleteClip: (clipId: string) => void
+  onSplitClip: () => void
   constrainPlacement: (payload: {
     clipId?: string
     trackId: string
@@ -77,9 +85,15 @@ type TimelineProps = {
   }) => { trackId: string; start: number }
 }
 
-const TRACK_HEIGHT = 40
+const TRACK_HEIGHT = 72
 const RULER_HEIGHT = 28
 const LABEL_WIDTH = 56
+/** Clip bar inset from track (top-1 + bottom-1). */
+const CLIP_VERTICAL_INSET = 8
+const CLIP_HEIGHT = TRACK_HEIGHT - CLIP_VERTICAL_INSET
+/** Title row above the filmstrip inside a clip. */
+const CLIP_TITLE_HEIGHT = 16
+const CLIP_FILMSTRIP_HEIGHT = CLIP_HEIGHT - CLIP_TITLE_HEIGHT
 
 type MoveDrag = {
   kind: "move"
@@ -112,6 +126,9 @@ export function Timeline({
   selectedClipId,
   selectedTransitionId,
   pixelsPerSecond,
+  spritesByPath,
+  thumbsByPath,
+  aspectsByPath,
   onSeek,
   onSelectClip,
   onSelectTransition,
@@ -122,6 +139,7 @@ export function Timeline({
   onMoveClip,
   onTrimClip,
   onDeleteClip,
+  onSplitClip,
   constrainPlacement,
 }: TimelineProps) {
   const trackAreaRef = useRef<HTMLDivElement>(null)
@@ -134,6 +152,8 @@ export function Timeline({
   } | null>(null)
   const [drag, setDrag] = useState<DragState | null>(null)
   const [preview, setPreview] = useState<ClipPreview | null>(null)
+  /** Playhead scrubbing — only while dragging on the time ruler. */
+  const [scrubbing, setScrubbing] = useState(false)
 
   const dragRef = useRef(drag)
   const previewRef = useRef(preview)
@@ -142,6 +162,8 @@ export function Timeline({
   const constrainRef = useRef(constrainPlacement)
   const onMoveClipRef = useRef(onMoveClip)
   const onTrimClipRef = useRef(onTrimClip)
+  const onSeekRef = useRef(onSeek)
+  const durationRef = useRef(duration)
 
   useEffect(() => {
     dragRef.current = drag
@@ -151,12 +173,16 @@ export function Timeline({
     constrainRef.current = constrainPlacement
     onMoveClipRef.current = onMoveClip
     onTrimClipRef.current = onTrimClip
+    onSeekRef.current = onSeek
+    durationRef.current = duration
   }, [
     clips,
     constrainPlacement,
     currentTime,
     drag,
+    duration,
     onMoveClip,
+    onSeek,
     onTrimClip,
     preview,
   ])
@@ -211,6 +237,40 @@ export function Timeline({
   function handleSeekFromPointer(clientX: number) {
     onSeek(Math.min(snapToFrame(timeFromClientX(clientX)), duration))
   }
+
+  function beginRulerScrub(event: ReactPointerEvent<HTMLElement>) {
+    if (drag) return
+    event.stopPropagation()
+    event.preventDefault()
+    setScrubbing(true)
+    handleSeekFromPointer(event.clientX)
+    onSelectClip(null)
+    onSelectTransition(null)
+  }
+
+  // Scrub the playhead while dragging on the timestamp ruler only.
+  useEffect(() => {
+    if (!scrubbing) return
+
+    const onMove = (event: PointerEvent) => {
+      onSeekRef.current(
+        Math.min(
+          snapToFrame(timeFromClientX(event.clientX)),
+          durationRef.current
+        )
+      )
+    }
+    const onUp = () => setScrubbing(false)
+
+    window.addEventListener("pointermove", onMove)
+    window.addEventListener("pointerup", onUp)
+    window.addEventListener("pointercancel", onUp)
+    return () => {
+      window.removeEventListener("pointermove", onMove)
+      window.removeEventListener("pointerup", onUp)
+      window.removeEventListener("pointercancel", onUp)
+    }
+  }, [scrubbing])
 
   function isMediaDrag(event: DragEvent): boolean {
     return Array.from(event.dataTransfer.types).includes(MEDIA_DRAG_MIME)
@@ -451,7 +511,6 @@ export function Timeline({
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Delete" && event.key !== "Backspace") return
       const target = event.target as HTMLElement | null
       if (
         target &&
@@ -461,6 +520,17 @@ export function Timeline({
       ) {
         return
       }
+
+      if (event.key === "s" || event.key === "S") {
+        if (!selectedClipId) return
+        const clip = clips.find((c) => c.id === selectedClipId)
+        if (!canSplitClipAtTime(clip, currentTime)) return
+        event.preventDefault()
+        onSplitClip()
+        return
+      }
+
+      if (event.key !== "Delete" && event.key !== "Backspace") return
       if (selectedTransitionId) {
         event.preventDefault()
         onRemoveTransition(selectedTransitionId)
@@ -473,11 +543,19 @@ export function Timeline({
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [
+    clips,
+    currentTime,
     onDeleteClip,
     onRemoveTransition,
+    onSplitClip,
     selectedClipId,
     selectedTransitionId,
   ])
+
+  const selectedClip = selectedClipId
+    ? clips.find((c) => c.id === selectedClipId)
+    : null
+  const splitEnabled = canSplitClipAtTime(selectedClip, currentTime)
 
   return (
     <div className="flex h-full min-h-0 flex-col border-t border-border bg-background">
@@ -510,12 +588,18 @@ export function Timeline({
         <Tooltip>
           <TooltipTrigger
             render={
-              <Button variant="ghost" size="icon-xs" aria-label="Split clip" />
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Split clip"
+                disabled={!splitEnabled}
+                onClick={onSplitClip}
+              />
             }
           >
             <Scissors />
           </TooltipTrigger>
-          <TooltipContent>Split</TooltipContent>
+          <TooltipContent>Split (S)</TooltipContent>
         </Tooltip>
         <Separator orientation="vertical" className="mx-1 h-3.5" />
         <Tooltip>
@@ -579,11 +663,18 @@ export function Timeline({
               className="sticky left-0 z-30 shrink-0 border-r border-border bg-background"
               style={{ width: LABEL_WIDTH }}
             />
-            <div className="relative" style={{ width: timelineWidth }}>
+            <div
+              className={cn(
+                "relative cursor-ew-resize",
+                scrubbing && "cursor-grabbing"
+              )}
+              style={{ width: timelineWidth }}
+              onPointerDown={beginRulerScrub}
+            >
               {ticks.map((t) => (
                 <div
                   key={t}
-                  className="absolute top-0 flex h-full flex-col justify-end"
+                  className="pointer-events-none absolute top-0 flex h-full flex-col justify-end"
                   style={{ left: t * pixelsPerSecond }}
                 >
                   <span className="mb-0.5 -translate-x-1/2 font-mono text-[0.5625rem] text-muted-foreground">
@@ -633,20 +724,35 @@ export function Timeline({
                     const isActive =
                       drag?.clipId === clip.id || selectedClipId === clip.id
                     const fadeOutHint = clip.fadeOut ?? 0
+                    const incomingTransition = displayClips.find(
+                      (c) => c.transitionOut?.toClipId === clip.id
+                    )
                     const fadeInHint = Math.max(
                       clip.fadeIn ?? 0,
-                      displayClips.find(
-                        (c) =>
-                          c.transitionOut?.toClipId === clip.id &&
-                          c.transitionOut.type === "crossfade"
-                      )?.transitionOut?.duration ?? 0
+                      incomingTransition?.transitionOut?.type === "crossfade"
+                        ? (incomingTransition.transitionOut.duration ?? 0)
+                        : 0
                     )
+                    // Push the title past the transition overlay on the incoming clip.
+                    let titlePadLeft = 0
+                    if (incomingTransition?.transitionOut) {
+                      const fromEnd =
+                        incomingTransition.start + incomingTransition.duration
+                      const overlapEnd = Math.min(
+                        fromEnd,
+                        clip.start + clip.duration
+                      )
+                      titlePadLeft = Math.max(
+                        0,
+                        (overlapEnd - clip.start) * pixelsPerSecond
+                      )
+                    }
                     return (
                       <div
                         key={clip.id}
                         data-clip
                         className={cn(
-                          "absolute top-1 bottom-1 touch-none rounded-md border text-left outline-none",
+                          "absolute top-1 bottom-1 flex touch-none flex-col overflow-hidden rounded-md border text-left outline-none",
                           drag?.clipId === clip.id
                             ? "z-20"
                             : selectedClipId === clip.id
@@ -663,43 +769,97 @@ export function Timeline({
                         }}
                         title={`${clip.name}${clip.mask?.type === "circle" ? " · circle mask" : ""} (${formatTimecode(clip.duration).slice(0, 5)})`}
                       >
+                        <div
+                          className={cn(
+                            "relative z-2 flex shrink-0 items-center gap-1 overflow-hidden bg-black/25 px-1.5",
+                            drag?.kind === "move" && drag.clipId === clip.id
+                              ? "cursor-grabbing"
+                              : "cursor-grab"
+                          )}
+                          style={{
+                            height: CLIP_TITLE_HEIGHT,
+                            paddingLeft: titlePadLeft > 0 ? titlePadLeft + 6 : undefined,
+                          }}
+                          onPointerDown={(e) => beginMoveDrag(e, clip)}
+                        >
+                          {clip.type === "audio" ? (
+                            <Music2 className="size-2.5 shrink-0 text-white/90" />
+                          ) : clip.type === "image" ? (
+                            <Image className="size-2.5 shrink-0 text-white/90" />
+                          ) : (
+                            <Film className="size-2.5 shrink-0 text-white/90" />
+                          )}
+                          <span className="block min-w-0 truncate text-[0.625rem] font-medium leading-none text-white/95">
+                            {clip.name}
+                          </span>
+                        </div>
+
+                        <div
+                          className={cn(
+                            "relative min-h-0 flex-1 overflow-hidden",
+                            drag?.kind === "move" && drag.clipId === clip.id
+                              ? "cursor-grabbing"
+                              : "cursor-grab"
+                          )}
+                          style={{ height: CLIP_FILMSTRIP_HEIGHT }}
+                          onPointerDown={(e) => beginMoveDrag(e, clip)}
+                        >
+                          {clip.type === "video" &&
+                          spritesByPath?.get(clip.path) ? (
+                            <ClipFilmstrip
+                              sprite={spritesByPath.get(clip.path)!}
+                              mediaIn={clip.mediaIn}
+                              duration={clip.duration}
+                              pixelsPerSecond={pixelsPerSecond}
+                              clipHeight={CLIP_FILMSTRIP_HEIGHT}
+                            />
+                          ) : null}
+                          {clip.type === "image" &&
+                          thumbsByPath?.get(clip.path) ? (
+                            <ClipFilmstrip
+                              stillUrl={thumbsByPath.get(clip.path)!}
+                              stillAspect={aspectsByPath?.get(clip.path)}
+                              mediaIn={clip.mediaIn}
+                              duration={clip.duration}
+                              pixelsPerSecond={pixelsPerSecond}
+                              clipHeight={CLIP_FILMSTRIP_HEIGHT}
+                            />
+                          ) : null}
+                        </div>
+
                         {fadeInHint > 0 ? (
                           <div
-                            className="pointer-events-none absolute inset-y-0 left-0 bg-linear-to-r from-black/45 to-transparent"
+                            className="pointer-events-none absolute bottom-0 left-0 z-3 bg-black/60"
+                            title={`Fade in ${fadeInHint.toFixed(2)}s`}
                             style={{
+                              top: CLIP_TITLE_HEIGHT,
                               width:
                                 Math.min(
                                   100,
                                   (fadeInHint / clip.duration) * 100
                                 ) + "%",
+                              // Opacity 0→1: cover is full on the left, tapers along a
+                              // diagonal that rises from bottom-left to top-right.
+                              clipPath: "polygon(0 0, 0 100%, 100% 0)",
                             }}
                           />
                         ) : null}
                         {fadeOutHint > 0 ? (
                           <div
-                            className="pointer-events-none absolute inset-y-0 right-0 bg-linear-to-l from-black/45 to-transparent"
+                            className="pointer-events-none absolute right-0 bottom-0 z-3 bg-black/60"
+                            title={`Fade out ${fadeOutHint.toFixed(2)}s`}
                             style={{
+                              top: CLIP_TITLE_HEIGHT,
                               width:
                                 Math.min(
                                   100,
                                   (fadeOutHint / clip.duration) * 100
                                 ) + "%",
+                              // Opacity 1→0: mirror of fade-in (full cover on the right).
+                              clipPath: "polygon(0 0, 100% 0, 100% 100%)",
                             }}
                           />
                         ) : null}
-                        <div
-                          className={cn(
-                            "relative z-2 flex h-full items-center overflow-hidden px-2",
-                            drag?.kind === "move" && drag.clipId === clip.id
-                              ? "cursor-grabbing"
-                              : "cursor-grab"
-                          )}
-                          onPointerDown={(e) => beginMoveDrag(e, clip)}
-                        >
-                          <span className="block truncate text-[0.625rem] font-medium text-white drop-shadow-sm">
-                            {clip.name}
-                          </span>
-                        </div>
 
                         <div
                           role="separator"
@@ -746,15 +906,18 @@ export function Timeline({
                       <TransitionOverlapControl
                         key={`xfade-${from.id}`}
                         fromClipId={from.id}
+                        trackId={track.id}
                         type={from.transitionOut.type}
                         duration={from.transitionOut.duration}
                         leftPx={overlapStart * pixelsPerSecond}
                         widthPx={overlapDur * pixelsPerSecond}
+                        overlapMidTime={(overlapStart + overlapEnd) / 2}
                         selected={selectedTransitionId === from.id}
                         onSelect={(id) => {
                           onSelectTransition(id)
                           onSelectClip(null)
                         }}
+                        onDropTransition={onDropTransition}
                       />
                     )
                   })}

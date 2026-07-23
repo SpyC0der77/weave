@@ -1,6 +1,10 @@
 import type { DragEvent } from "react"
 
-import type { MediaItem, MediaType } from "@/components/editor/types"
+import type {
+  MediaItem,
+  MediaSpriteSheet,
+  MediaType,
+} from "@/components/editor/types"
 
 const MEDIA_DRAG_MIME = "application/x-weave-media"
 
@@ -12,6 +16,28 @@ const mediaModules = import.meta.glob(
     import: "default",
   }
 ) as Record<string, string>
+
+/** Pre-generated posters: media/_thumbs/<filename>/thumb.webp */
+const thumbModules = import.meta.glob("../../media/_thumbs/**/thumb.webp", {
+  eager: true,
+  query: "?url",
+  import: "default",
+}) as Record<string, string>
+
+const spriteImageModules = import.meta.glob(
+  "../../media/_thumbs/**/sprite.webp",
+  {
+    eager: true,
+    query: "?url",
+    import: "default",
+  }
+) as Record<string, string>
+
+const spriteVttModules = import.meta.glob("../../media/_thumbs/**/sprite.vtt", {
+  eager: true,
+  query: "?raw",
+  import: "default",
+}) as Record<string, string>
 
 function extensionOf(path: string): string {
   const base = path.split(/[/\\]/).pop() ?? path
@@ -28,6 +54,76 @@ export function toRelativeMediaPath(globPath: string): string {
   const normalized = globPath.replace(/\\/g, "/")
   const match = normalized.match(/media\/.+$/)
   return match?.[0] ?? `media/${fileNameOf(normalized)}`
+}
+
+/**
+ * Optimistic thumb URL for a media file basename (e.g. "clip.mp4").
+ * Matches scripts/generate-media-thumbs.mjs output layout.
+ */
+export function mediaThumbUrl(fileName: string): string | undefined {
+  const needle = `/_thumbs/${fileName}/thumb.webp`
+  for (const [globPath, url] of Object.entries(thumbModules)) {
+    const normalized = globPath.replace(/\\/g, "/")
+    if (normalized.includes(needle)) return url
+  }
+  return undefined
+}
+
+function mediaSpriteUrl(fileName: string): string | undefined {
+  const needle = `/_thumbs/${fileName}/sprite.webp`
+  for (const [globPath, url] of Object.entries(spriteImageModules)) {
+    if (globPath.replace(/\\/g, "/").includes(needle)) return url
+  }
+  return undefined
+}
+
+function mediaSpriteVtt(fileName: string): string | undefined {
+  const needle = `/_thumbs/${fileName}/sprite.vtt`
+  for (const [globPath, raw] of Object.entries(spriteVttModules)) {
+    if (globPath.replace(/\\/g, "/").includes(needle)) return raw
+  }
+  return undefined
+}
+
+/** Parse WebVTT sprite cues (`…#xywh=x,y,w,h`) into a sheet descriptor. */
+export function parseSpriteVtt(
+  vtt: string,
+  spriteUrl: string
+): MediaSpriteSheet | null {
+  const cues: Array<{ x: number; y: number; w: number; h: number }> = []
+  const re = /#xywh=(\d+),(\d+),(\d+),(\d+)/g
+  let match: RegExpExecArray | null
+  while ((match = re.exec(vtt)) !== null) {
+    cues.push({
+      x: Number(match[1]),
+      y: Number(match[2]),
+      w: Number(match[3]),
+      h: Number(match[4]),
+    })
+  }
+  if (cues.length === 0) return null
+  const tileWidth = cues[0].w
+  const tileHeight = cues[0].h
+  if (!(tileWidth > 0 && tileHeight > 0)) return null
+  return {
+    url: spriteUrl,
+    tileWidth,
+    tileHeight,
+    frameCount: cues.length,
+    interval: 1,
+  }
+}
+
+/**
+ * Resolve filmstrip sprite for a media basename, if generated.
+ */
+export function mediaSpriteSheet(
+  fileName: string
+): MediaSpriteSheet | undefined {
+  const url = mediaSpriteUrl(fileName)
+  const vtt = mediaSpriteVtt(fileName)
+  if (!url || !vtt) return undefined
+  return parseSpriteVtt(vtt, url) ?? undefined
 }
 
 function mediaTypeFromExt(ext: string): MediaType | null {
@@ -99,9 +195,14 @@ export function listBundledMediaSources(): Array<{
   type: MediaType
   path: string
   src: string
+  thumbnail?: string
+  sprite?: MediaSpriteSheet
 }> {
   return Object.entries(mediaModules)
     .map(([globPath, src]) => {
+      const normalized = globPath.replace(/\\/g, "/")
+      // Skip generated thumbs so they aren't imported as library images.
+      if (normalized.includes("/media/_thumbs/")) return null
       const name = fileNameOf(globPath)
       const type = mediaTypeFromExt(extensionOf(name))
       if (!type) return null
@@ -111,6 +212,8 @@ export function listBundledMediaSources(): Array<{
         type,
         path: toRelativeMediaPath(globPath),
         src,
+        thumbnail: mediaThumbUrl(name),
+        sprite: type === "video" ? mediaSpriteSheet(name) : undefined,
       }
     })
     .filter((item): item is NonNullable<typeof item> => item !== null)
@@ -133,6 +236,8 @@ export async function loadMediaLibrary(): Promise<MediaItem[]> {
           duration: meta.duration,
           width: meta.width,
           height: meta.height,
+          ...(source.thumbnail ? { thumbnail: source.thumbnail } : {}),
+          ...(source.sprite ? { sprite: source.sprite } : {}),
         } satisfies MediaItem
       }
 
@@ -157,6 +262,7 @@ export async function loadMediaLibrary(): Promise<MediaItem[]> {
         duration: 5,
         width: size.width,
         height: size.height,
+        ...(source.thumbnail ? { thumbnail: source.thumbnail } : {}),
       } satisfies MediaItem
     })
   )

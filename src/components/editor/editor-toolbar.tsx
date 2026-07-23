@@ -3,9 +3,7 @@ import {
   Clapperboard,
   Download,
   Loader2,
-  Redo2,
   Settings,
-  Undo2,
   Upload,
 } from "lucide-react"
 
@@ -54,23 +52,6 @@ export function EditorToolbar({
       </div>
 
       <div className="ml-auto flex items-center gap-1">
-        <Tooltip>
-          <TooltipTrigger
-            render={<Button variant="ghost" size="icon-sm" aria-label="Undo" />}
-          >
-            <Undo2 />
-          </TooltipTrigger>
-          <TooltipContent>Undo</TooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger
-            render={<Button variant="ghost" size="icon-sm" aria-label="Redo" />}
-          >
-            <Redo2 />
-          </TooltipTrigger>
-          <TooltipContent>Redo</TooltipContent>
-        </Tooltip>
-        <Separator orientation="vertical" className="mx-1 h-4" />
         <Tooltip>
           <TooltipTrigger
             render={

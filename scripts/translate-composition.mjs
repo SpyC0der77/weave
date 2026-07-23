@@ -387,26 +387,26 @@ function buildRevealFilter(transition) {
       `if(gte(T\\,${ds})\\,255\\,` +
       `if(lte(${ang}\\,2*PI*(${p}))\\,255\\,0))`
   } else if (type === "smoothwipe") {
-    // Soft band ~8% of the wipe axis. Progress overshoots to 1.08 so the
-    // trailing gradient clears the frame before T=duration (no end snap).
+    // Soft band ~8% of the wipe axis. Progress maps so the feather starts
+    // fully off-screen and clears the far edge by p=1 (no end snap).
     const soft = 0.08
-    const span = 1 + soft
+    const span = 1 + 2 * soft
     if (dir === "left") {
       aExpr =
         `if(gte(T\\,${ds})\\,255\\,` +
-        `clip((W*${span}*(${p})-X)/(${soft}*W)*255\\,0\\,255))`
+        `clip((W*(-${soft}+${span}*(${p}))-X)/(${soft}*W)*255\\,0\\,255))`
     } else if (dir === "right") {
       aExpr =
         `if(gte(T\\,${ds})\\,255\\,` +
-        `clip((X-(W-W*${span}*(${p})))/(${soft}*W)*255\\,0\\,255))`
+        `clip((X-(W-W*(-${soft}+${span}*(${p}))))/(${soft}*W)*255\\,0\\,255))`
     } else if (dir === "up") {
       aExpr =
         `if(gte(T\\,${ds})\\,255\\,` +
-        `clip((H*${span}*(${p})-Y)/(${soft}*H)*255\\,0\\,255))`
+        `clip((H*(-${soft}+${span}*(${p}))-Y)/(${soft}*H)*255\\,0\\,255))`
     } else {
       aExpr =
         `if(gte(T\\,${ds})\\,255\\,` +
-        `clip((Y-(H-H*${span}*(${p})))/(${soft}*H)*255\\,0\\,255))`
+        `clip((Y-(H-H*(-${soft}+${span}*(${p}))))/(${soft}*H)*255\\,0\\,255))`
     }
   } else {
     // Hard wipe

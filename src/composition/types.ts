@@ -428,9 +428,11 @@ export function compositionClipRevealMask(
     const dir = transition.direction ?? "left"
     const hard = transition.type === "wipe"
     const softPct = soft * 100
-    // Smoothwipe overshoots by the soft band so the trailing gradient clears
-    // the frame before p=1 (avoids a snap when the mask is removed).
-    const edge = hard ? p * 100 : p * (100 + softPct)
+    // Smoothwipe: soft band starts fully off-screen (p=0) and finishes fully
+    // past the far edge (p=1) so the feather never sits on-frame at the ends.
+    const edge = hard
+      ? p * 100
+      : -softPct + p * (100 + 2 * softPct)
     const a = hard ? edge : edge - softPct
     const b = hard ? edge : edge + softPct
     if (dir === "left") {

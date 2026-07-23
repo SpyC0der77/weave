@@ -16,6 +16,11 @@ import {
 } from "@/components/ui/collapsible"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Slider } from "@/components/ui/slider"
@@ -25,10 +30,12 @@ import { cn } from "@/lib/utils"
 
 import { CIRCLE_MASK, NONE_MASK, type MaskType } from "./masks"
 import { FRAME_DURATION, snapToFrame } from "./timeline-snap"
+import { TransitionThumb } from "./transition-thumb"
 import {
   CLOCK_WIPE_DIRECTIONS,
   DEFAULT_FADE_DURATION,
   MAX_FADE_DURATION,
+  TRANSITION_GALLERY,
   transitionEaseEnabled,
   transitionLabel,
   usesClockDirection,
@@ -72,6 +79,11 @@ type EffectsPanelProps = {
     direction: TransitionDirection
   ) => void
   onTransitionEaseChange: (fromClipId: string, ease: boolean) => void
+  onTransitionTypeChange: (
+    fromClipId: string,
+    type: TransitionType,
+    direction?: TransitionDirection
+  ) => void
   onRemoveTransition: (fromClipId: string) => void
 }
 
@@ -182,6 +194,7 @@ function TransitionEffects({
   onDurationChange,
   onDirectionChange,
   onEaseChange,
+  onTypeChange,
   onRemove,
 }: {
   transition: SelectedTransition
@@ -191,8 +204,14 @@ function TransitionEffects({
     direction: TransitionDirection
   ) => void
   onEaseChange: (fromClipId: string, ease: boolean) => void
+  onTypeChange: (
+    fromClipId: string,
+    type: TransitionType,
+    direction?: TransitionDirection
+  ) => void
   onRemove: (fromClipId: string) => void
 }) {
+  const [pickerOpen, setPickerOpen] = useState(false)
   const wipeDirection = usesWipeDirection(transition.type)
   const clockDirection = usesClockDirection(transition.type)
   const showDirection = wipeDirection || clockDirection
@@ -205,12 +224,68 @@ function TransitionEffects({
   return (
     <div className="space-y-4">
       <EffectsSection title="Transition">
-        <p className="text-[0.6875rem] font-medium">
-          {transitionLabel(transition.type)}
-        </p>
         <p className="text-[0.625rem] text-muted-foreground">
           {transition.fromName} → {transition.toName}
         </p>
+        <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
+          <PopoverTrigger
+            render={
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-auto w-full justify-between gap-2 px-2 py-1.5"
+              />
+            }
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <TransitionThumb type={transition.type} className="size-9" />
+              <span className="truncate text-[0.6875rem] font-medium">
+                {transitionLabel(transition.type)}
+              </span>
+            </span>
+            <ChevronDown className="size-3.5 shrink-0 opacity-60" />
+          </PopoverTrigger>
+          <PopoverContent
+            align="start"
+            className="w-[min(100vw-2rem,18rem)] p-2"
+            side="bottom"
+          >
+            <p className="mb-2 px-1 text-[0.625rem] text-muted-foreground">
+              Choose a transition
+            </p>
+            <div className="flex max-h-72 flex-col gap-1 overflow-y-auto">
+              {TRANSITION_GALLERY.map((item) => {
+                const selected = item.type === transition.type
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={cn(
+                      "flex w-full items-center gap-2.5 rounded-md border px-2 py-1.5 text-left transition-colors outline-none",
+                      selected
+                        ? "border-sidebar-ring bg-sidebar-accent"
+                        : "border-transparent hover:bg-sidebar-accent/60"
+                    )}
+                    onClick={() => {
+                      onTypeChange(
+                        transition.fromClipId,
+                        item.type,
+                        item.direction
+                      )
+                      setPickerOpen(false)
+                    }}
+                  >
+                    <TransitionThumb type={item.type} className="size-10" />
+                    <span className="min-w-0 text-[0.6875rem] font-medium leading-tight">
+                      {item.label}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </PopoverContent>
+        </Popover>
       </EffectsSection>
 
       <EffectsSection title="Duration" contentClassName="space-y-2">
@@ -701,6 +776,7 @@ export function EffectsPanel({
   onTransitionDurationChange,
   onTransitionDirectionChange,
   onTransitionEaseChange,
+  onTransitionTypeChange,
   onRemoveTransition,
 }: EffectsPanelProps) {
   const subtitle = transition
@@ -728,6 +804,7 @@ export function EffectsPanel({
               onDurationChange={onTransitionDurationChange}
               onDirectionChange={onTransitionDirectionChange}
               onEaseChange={onTransitionEaseChange}
+              onTypeChange={onTransitionTypeChange}
               onRemove={onRemoveTransition}
             />
           ) : (

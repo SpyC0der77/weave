@@ -9,7 +9,8 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "translate": "node scripts/translate-composition.mjs",
-    "render": "node scripts/translate-composition.mjs --run"
+    "render": "node scripts/translate-composition.mjs --run",
+    "thumbs": "node scripts/generate-media-thumbs.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.6.0",

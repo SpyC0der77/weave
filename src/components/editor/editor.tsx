@@ -26,7 +26,7 @@ import {
   timelineFromComposition,
 } from "./build-composition"
 import { fittedLayout, restoreLayoutFromAspect, scaleLayout, squareLayoutForCircleMask, clampLayout } from "./clip-layout"
-import { resolveNonOverlappingStart } from "./clip-placement"
+import { resolveNonOverlappingStart, splitClipAtTime } from "./clip-placement"
 import { EditorSettingsDialog } from "./editor-settings-dialog"
 import { EditorToolbar } from "./editor-toolbar"
 import { EffectsPanel } from "./effects-panel"
@@ -48,6 +48,7 @@ import {
   findTransitionJunction,
   reconcileTransitions,
   removeCrossfade,
+  replaceTransitionType,
   transitionLabel,
   updateCrossfadeDuration,
   updateTransitionDirection,
@@ -139,6 +140,32 @@ export function Editor() {
     [mediaItems]
   )
 
+  const spritesByPath = useMemo(() => {
+    const map = new Map<string, NonNullable<MediaItem["sprite"]>>()
+    for (const item of mediaItems) {
+      if (item.sprite) map.set(item.path, item.sprite)
+    }
+    return map
+  }, [mediaItems])
+
+  const thumbsByPath = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const item of mediaItems) {
+      if (item.thumbnail) map.set(item.path, item.thumbnail)
+    }
+    return map
+  }, [mediaItems])
+
+  const aspectsByPath = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const item of mediaItems) {
+      if (item.width && item.height && item.height > 0) {
+        map.set(item.path, item.width / item.height)
+      }
+    }
+    return map
+  }, [mediaItems])
+
   /** Composition / preview / render length = end of last clip. */
   const contentDuration = composition.duration
   /** Padded workspace so the timeline stays droppable past the last clip. */
@@ -227,7 +254,6 @@ export function Editor() {
     ({
       mediaId,
       trackId,
-      start,
     }: {
       mediaId: string
       trackId: string
@@ -236,9 +262,10 @@ export function Editor() {
       const media = mediaItems.find((item) => item.id === mediaId)
       if (!media) return
 
+      // Pack new clips to the furthest-left free slot on the track.
       const placement = constrainPlacement({
         trackId,
-        start,
+        start: 0,
         duration: media.duration,
         mediaType: media.type,
       })
@@ -404,6 +431,20 @@ export function Editor() {
     setSelectedClipId((current) => (current === clipId ? null : current))
   }, [])
 
+  const handleSplitClip = useCallback(() => {
+    if (!selectedClipId) {
+      toast.error("Select a clip to split")
+      return
+    }
+    const result = splitClipAtTime(clips, selectedClipId, currentTime)
+    if (result.error) {
+      toast.error(result.error)
+      return
+    }
+    setClips(reconcileTransitions(result.clips))
+    setIsPlaying(false)
+  }, [clips, currentTime, selectedClipId])
+
   const handleDropTransition = useCallback(
     ({
       type,
@@ -424,6 +465,30 @@ export function Editor() {
         toast.error("Drop a transition between two adjacent video/image clips")
         return
       }
+
+      const existing =
+        junction.from.transitionOut?.toClipId === junction.to.id
+          ? junction.from.transitionOut
+          : null
+
+      if (existing) {
+        const result = replaceTransitionType(
+          clips,
+          junction.from.id,
+          type,
+          direction
+        )
+        if (result.error) {
+          toast.error(result.error)
+          return
+        }
+        setClips(result.clips)
+        setSelectedClipId(null)
+        setSelectedTransitionId(junction.from.id)
+        toast.success(`${transitionLabel(type)} applied`)
+        return
+      }
+
       const result = applyTransition(
         clips,
         junction.from.id,
@@ -444,6 +509,28 @@ export function Editor() {
       )
     },
     [clips, pixelsPerSecond]
+  )
+
+  const handleReplaceTransitionType = useCallback(
+    ({
+      fromClipId,
+      type,
+      direction,
+    }: {
+      fromClipId: string
+      type: TransitionType
+      direction?: TransitionDirection
+    }) => {
+      setClips((prev) => {
+        const result = replaceTransitionType(prev, fromClipId, type, direction)
+        if (result.error) {
+          toast.error(result.error)
+          return prev
+        }
+        return result.clips
+      })
+    },
+    []
   )
 
   const handleUpdateTransitionDirection = useCallback(
@@ -868,6 +955,13 @@ export function Editor() {
                   onTransitionEaseChange={(fromClipId, ease) =>
                     handleUpdateTransitionEase({ fromClipId, ease })
                   }
+                  onTransitionTypeChange={(fromClipId, type, direction) =>
+                    handleReplaceTransitionType({
+                      fromClipId,
+                      type,
+                      direction,
+                    })
+                  }
                   onRemoveTransition={handleRemoveTransition}
                 />
               </ResizablePanel>
@@ -885,6 +979,9 @@ export function Editor() {
               selectedClipId={selectedClipId}
               selectedTransitionId={selectedTransitionId}
               pixelsPerSecond={pixelsPerSecond}
+              spritesByPath={spritesByPath}
+              thumbsByPath={thumbsByPath}
+              aspectsByPath={aspectsByPath}
               onSeek={seek}
               onSelectClip={selectClip}
               onSelectTransition={selectTransition}
@@ -899,6 +996,7 @@ export function Editor() {
               onMoveClip={handleMoveClip}
               onTrimClip={handleTrimClip}
               onDeleteClip={handleDeleteClip}
+              onSplitClip={handleSplitClip}
               constrainPlacement={constrainPlacement}
             />
           </ResizablePanel>

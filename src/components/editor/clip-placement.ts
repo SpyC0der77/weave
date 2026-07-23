@@ -152,3 +152,73 @@ export function resolveRightTrim(
     duration: Math.max(MIN_CLIP_DURATION, snapToFrame(end - clip.start)),
   }
 }
+
+function clampFade(
+  fade: number | undefined,
+  maxDuration: number
+): number | undefined {
+  if (!fade || fade <= 0) return undefined
+  const next = snapToFrame(Math.min(fade, maxDuration))
+  return next >= MIN_CLIP_DURATION ? next : undefined
+}
+
+/** True when the playhead sits far enough inside the clip for a two-sided split. */
+export function canSplitClipAtTime(
+  clip: TimelineClip | null | undefined,
+  time: number
+): boolean {
+  if (!clip) return false
+  const splitAt = snapToFrame(time)
+  const leftDur = snapToFrame(splitAt - clip.start)
+  const rightDur = snapToFrame(clip.start + clip.duration - splitAt)
+  return leftDur >= MIN_CLIP_DURATION && rightDur >= MIN_CLIP_DURATION
+}
+
+/**
+ * Split `clipId` at `time` (playhead). Left keeps the original id; right is new.
+ * Fade-in stays on the left, fade-out / transitionOut move to the right.
+ */
+export function splitClipAtTime(
+  clips: TimelineClip[],
+  clipId: string,
+  time: number
+): { clips: TimelineClip[]; error?: string } {
+  const clip = clips.find((c) => c.id === clipId)
+  if (!clip) return { clips, error: "No clip selected" }
+
+  const splitAt = snapToFrame(time)
+  const leftDur = snapToFrame(splitAt - clip.start)
+  const rightDur = snapToFrame(clip.start + clip.duration - splitAt)
+
+  if (leftDur < MIN_CLIP_DURATION || rightDur < MIN_CLIP_DURATION) {
+    return {
+      clips,
+      error: "Move the playhead inside the selected clip to split",
+    }
+  }
+
+  const left: TimelineClip = {
+    ...clip,
+    duration: leftDur,
+    fadeIn: clampFade(clip.fadeIn, leftDur),
+    audioFadeIn: clampFade(clip.audioFadeIn, leftDur),
+    fadeOut: undefined,
+    audioFadeOut: undefined,
+    transitionOut: undefined,
+  }
+
+  const right: TimelineClip = {
+    ...clip,
+    id: `clip-${crypto.randomUUID()}`,
+    start: splitAt,
+    duration: rightDur,
+    mediaIn: snapToFrame(clip.mediaIn + leftDur),
+    fadeIn: undefined,
+    audioFadeIn: undefined,
+    fadeOut: clampFade(clip.fadeOut, rightDur),
+    audioFadeOut: clampFade(clip.audioFadeOut, rightDur),
+  }
+
+  const next = clips.flatMap((c) => (c.id === clipId ? [left, right] : [c]))
+  return { clips: next }
+}

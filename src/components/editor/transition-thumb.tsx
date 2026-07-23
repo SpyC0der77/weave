@@ -23,14 +23,15 @@ function Panel({
 
 function IncomingLayer({ type }: { type: TransitionType }) {
   const common = "absolute inset-0"
-  const anim = "2s linear infinite"
+  // Match preview/render ease-in-out cubic (defaults on for spatial transitions).
+  const anim = "2s cubic-bezier(0.65, 0, 0.35, 1) infinite"
 
   if (type === "crossfade") {
     return (
       <div
         data-incoming
         className={common}
-        style={{ animation: `weave-thumb-xfade ${anim}` }}
+        style={{ animation: "weave-thumb-xfade 2s linear infinite" }}
       >
         <Panel letter="B" tone="orange" />
       </div>
@@ -117,7 +118,10 @@ function OutgoingLayer({ type }: { type: TransitionType }) {
       <div
         data-outgoing
         className="absolute inset-0"
-        style={{ animation: "weave-thumb-slide-out 2s linear infinite" }}
+        style={{
+          animation:
+            "weave-thumb-slide-out 2s cubic-bezier(0.65, 0, 0.35, 1) infinite",
+        }}
       >
         <Panel letter="A" tone="blue" />
       </div>
