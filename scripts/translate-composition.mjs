@@ -329,10 +329,6 @@ function pushPreparedAudio({
 }
 
 /**
- * Spatial reveal for wipe / smoothwipe / iris on the incoming clip.
- * Uses geq + T (clip-local seconds before setpts). After duration, fully opaque.
- */
-/**
  * Ease-in-out cubic over a linear 0…1 expression (matches preview).
  * linearExpr must be safe to embed repeatedly.
  */
@@ -345,16 +341,27 @@ function easeProgressExpr(linearExpr, ease) {
   )
 }
 
-function buildRevealFilter(transition) {
+/** Reveal window length for wipe / smoothwipe / iris; 0 if not a spatial reveal. */
+function revealTransitionDuration(transition) {
   if (
     !transition ||
     transition.type === "crossfade" ||
     transition.type === "slide"
   ) {
-    return ""
+    return 0
   }
   const d = Number(transition.duration)
-  if (!(d > 0.001)) return ""
+  return d > 0.001 ? d : 0
+}
+
+/**
+ * Spatial reveal for wipe / smoothwipe / iris on the incoming clip.
+ * Uses geq + T (clip-local seconds before timeline setpts).
+ * Prefer pushPreparedVideo's split path so geq only runs for this window.
+ */
+function buildRevealFilter(transition) {
+  const d = revealTransitionDuration(transition)
+  if (!(d > 0)) return ""
   const ds = ffFloat(d)
   const type = transition.type === "radial" ? "iris" : transition.type
   const dir = transition.direction || "left"
@@ -410,6 +417,60 @@ function buildRevealFilter(transition) {
   }
 
   return `geq=lum='p(X,Y)':a='${aExpr}'`
+}
+
+/**
+ * Prep one visual clip: layout → eq → optional reveal → mask → fade → timeline pts.
+ * When a spatial reveal is shorter than the clip, geq runs only on [0, revealDur)
+ * and the opaque remainder is concat'd (avoids per-pixel geq for the whole clip).
+ */
+function pushPreparedVideo({
+  filterParts,
+  inputIndex,
+  label,
+  clipDur,
+  clipStart,
+  layout,
+  eqFilter,
+  fromTransition,
+  maskFilter,
+  fadeFilter,
+}) {
+  const revealFilter = buildRevealFilter(fromTransition)
+  const revealDur = revealTransitionDuration(fromTransition)
+
+  const head =
+    `[${inputIndex}:v]` +
+    `fps=${FPS},` +
+    `${buildLayoutScaleFilter(layout)}` +
+    (eqFilter ? `,${eqFilter}` : "")
+
+  const tail =
+    (maskFilter ? `,${maskFilter}` : "") +
+    (fadeFilter ? `,${fadeFilter}` : "") +
+    `,setpts=PTS-STARTPTS+${ffFloat(clipStart)}/TB[${label}]`
+
+  if (revealFilter && clipDur > revealDur + 0.001) {
+    const ds = ffFloat(revealDur)
+    const s0 = `${label}_rs`
+    const s1 = `${label}_rt`
+    const a = `${label}_ra`
+    const b = `${label}_rb`
+    const mid = `${label}_rv`
+    filterParts.push(`${head},split=2[${s0}][${s1}]`)
+    filterParts.push(
+      `[${s0}]trim=duration=${ds},setpts=PTS-STARTPTS,${revealFilter}[${a}]`
+    )
+    // Layout already emits yuva420p with opaque alpha — no geq on the tail.
+    filterParts.push(`[${s1}]trim=start=${ds},setpts=PTS-STARTPTS[${b}]`)
+    filterParts.push(`[${a}][${b}]concat=n=2:v=1:a=0[${mid}]`)
+    filterParts.push(`[${mid}]${tail.replace(/^,/, "")}`)
+    return
+  }
+
+  filterParts.push(
+    head + (revealFilter ? `,${revealFilter}` : "") + tail
+  )
 }
 
 /** Shared overlap progress expression for both slide participants. */
@@ -630,20 +691,20 @@ function buildSinglePassJob(doc, mediaRoot, outPath) {
     const fromTransition = allVisualClips.find(
       (c) => c.transitionOut?.toClipId === clip.id
     )?.transitionOut
-    const revealFilter = buildRevealFilter(fromTransition)
     const maskFilter = buildMaskFilter(clip.mask)
     const label = `vc${preparedVideoLabels.length}`
-    filterParts.push(
-      `[${inputIndex}:v]` +
-        `fps=${FPS},` +
-        `${buildLayoutScaleFilter(layout)}` +
-        (eqFilter ? `,${eqFilter}` : "") +
-        (revealFilter ? `,${revealFilter}` : "") +
-        (maskFilter ? `,${maskFilter}` : "") +
-        (fadeFilter ? `,${fadeFilter}` : "") +
-        `,setpts=PTS-STARTPTS+${ffFloat(clip.start)}/TB` +
-        `[${label}]`
-    )
+    pushPreparedVideo({
+      filterParts,
+      inputIndex,
+      label,
+      clipDur,
+      clipStart: clip.start,
+      layout,
+      eqFilter,
+      fromTransition,
+      maskFilter,
+      fadeFilter,
+    })
 
     const overlayPos = slideOverlayPosition(
       clip,
