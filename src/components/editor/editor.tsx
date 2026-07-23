@@ -52,8 +52,9 @@ import {
   updateCrossfadeDuration,
   updateTransitionDirection,
   updateTransitionEase,
+  transitionEaseEnabled,
+  type TransitionDirection,
   type TransitionType,
-  type WipeDirection,
 } from "./transitions"
 import type { MediaItem, TimelineClip } from "./types"
 import { VideoPreview } from "./video-preview"
@@ -413,7 +414,7 @@ export function Editor() {
     }: {
       type: TransitionType
       duration: number
-      direction?: WipeDirection
+      direction?: TransitionDirection
       trackId: string
       time: number
     }) => {
@@ -451,7 +452,7 @@ export function Editor() {
       direction,
     }: {
       fromClipId: string
-      direction: WipeDirection
+      direction: TransitionDirection
     }) => {
       setClips((prev) => updateTransitionDirection(prev, fromClipId, direction))
     },
@@ -591,7 +592,7 @@ export function Editor() {
       type: transition.type,
       duration: transition.duration,
       direction: transition.direction,
-      ease: transition.ease === true,
+      ease: transitionEaseEnabled(transition.ease),
       maxDuration: Math.min(from.duration * 0.5, to.duration * 0.5),
       fromName: from.name,
       toName: to.name,

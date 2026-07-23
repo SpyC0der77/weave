@@ -364,8 +364,11 @@ function buildRevealFilter(transition) {
   if (!(d > 0)) return ""
   const ds = ffFloat(d)
   const type = transition.type === "radial" ? "iris" : transition.type
-  const dir = transition.direction || "left"
-  const ease = transition.ease === true
+  const dir =
+    transition.direction ||
+    (type === "clockwipe" ? "clockwise" : "left")
+  // Ease defaults on; only explicit false is linear.
+  const ease = transition.ease !== false
   const p = easeProgressExpr(`min(1\\,max(0\\,T/${ds}))`, ease)
 
   let aExpr
@@ -373,6 +376,16 @@ function buildRevealFilter(transition) {
     aExpr =
       `if(gte(T\\,${ds})\\,255\\,` +
       `if(lte(hypot(X-W/2\\,Y-H/2)\\,hypot(W/2\\,H/2)*(${p}))\\,255\\,0))`
+  } else if (type === "clockwipe") {
+    // Match CSS conic-gradient: 0 at 12 o'clock. Empirically FFmpeg
+    // atan2(a,b) behaves like JS Math.atan2(a,b) here (not C's swapped args).
+    // CW: atan2(dx, -dy); CCW: atan2(-dx, -dy).
+    const angCw = `mod(atan2(X-W/2\\,H/2-Y)+2*PI\\,2*PI)`
+    const angCcw = `mod(atan2(W/2-X\\,H/2-Y)+2*PI\\,2*PI)`
+    const ang = dir === "counterclockwise" ? angCcw : angCw
+    aExpr =
+      `if(gte(T\\,${ds})\\,255\\,` +
+      `if(lte(${ang}\\,2*PI*(${p}))\\,255\\,0))`
   } else if (type === "smoothwipe") {
     // Soft band ~8% of the wipe axis. Progress overshoots to 1.08 so the
     // trailing gradient clears the frame before T=duration (no end snap).
@@ -480,7 +493,7 @@ function slideOverlapProgressExpr(a, b, ease) {
   const span = overlapEnd - overlapStart
   if (!(span > 0)) return null
   const linear = `min(1\\,max(0\\,(t-${ffFloat(overlapStart)})/${ffFloat(span)}))`
-  return easeProgressExpr(linear, ease === true)
+  return easeProgressExpr(linear, ease !== false)
 }
 
 /** Overlay x/y expressions for slide (eval=frame). */
@@ -491,7 +504,11 @@ function slideOverlayPosition(clip, siblings, layout, compW, compH) {
   if (clip.transitionOut?.type === "slide" && clip.transitionOut.duration > 0) {
     const to = siblings.find((c) => c.id === clip.transitionOut.toClipId)
     if (!to) return { x: String(lx), y: String(ly), dynamic: false }
-    const p = slideOverlapProgressExpr(clip, to, clip.transitionOut.ease)
+    const p = slideOverlapProgressExpr(
+      clip,
+      to,
+      clip.transitionOut.ease !== false
+    )
     if (!p) return { x: String(lx), y: String(ly), dynamic: false }
     return slideOverlayExprs(
       clip.transitionOut.direction || "left",
@@ -506,7 +523,11 @@ function slideOverlayPosition(clip, siblings, layout, compW, compH) {
 
   const from = siblings.find((c) => c.transitionOut?.toClipId === clip.id)
   if (from?.transitionOut?.type === "slide" && from.transitionOut.duration > 0) {
-    const p = slideOverlapProgressExpr(from, clip, from.transitionOut.ease)
+    const p = slideOverlapProgressExpr(
+      from,
+      clip,
+      from.transitionOut.ease !== false
+    )
     if (!p) return { x: String(lx), y: String(ly), dynamic: false }
     return slideOverlayExprs(
       from.transitionOut.direction || "left",

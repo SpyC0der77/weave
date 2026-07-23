@@ -187,6 +187,22 @@
   }
 }
 
+@property --clock-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes weave-thumb-clockwipe {
+  0% {
+    --clock-angle: 0deg;
+  }
+  70%,
+  100% {
+    --clock-angle: 360deg;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .weave-transition-thumb [data-incoming],
   .weave-transition-thumb [data-outgoing] {

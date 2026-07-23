@@ -82,6 +82,24 @@ function IncomingLayer({ type }: { type: TransitionType }) {
     )
   }
 
+  if (type === "clockwipe") {
+    return (
+      <div
+        data-incoming
+        className={cn(common, "weave-thumb-clockwipe")}
+        style={{
+          animation: `weave-thumb-clockwipe ${anim}`,
+          WebkitMaskImage:
+            "conic-gradient(from 0deg at 50% 50%, #000 0deg, #000 var(--clock-angle), transparent var(--clock-angle))",
+          maskImage:
+            "conic-gradient(from 0deg at 50% 50%, #000 0deg, #000 var(--clock-angle), transparent var(--clock-angle))",
+        }}
+      >
+        <Panel letter="B" tone="orange" />
+      </div>
+    )
+  }
+
   return (
     <div
       data-incoming

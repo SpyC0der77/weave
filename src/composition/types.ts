@@ -28,12 +28,28 @@ export type CompositionClipLayout = {
 }
 
 export type CompositionTransitionOut = {
-  type: "crossfade" | "wipe" | "smoothwipe" | "iris" | "radial" | "slide"
+  type:
+    | "crossfade"
+    | "wipe"
+    | "smoothwipe"
+    | "iris"
+    | "radial"
+    | "slide"
+    | "clockwipe"
   duration: number
   toClipId: string
-  /** Wipe / smoothwipe / slide direction */
-  direction?: "left" | "right" | "up" | "down"
-  /** When true, ease progress (ease-in-out cubic) for spatial transitions */
+  /** Wipe / smoothwipe / slide / clockwipe direction */
+  direction?:
+    | "left"
+    | "right"
+    | "up"
+    | "down"
+    | "clockwise"
+    | "counterclockwise"
+  /**
+   * Ease progress (ease-in-out cubic) for spatial transitions.
+   * Defaults on; set false for linear.
+   */
   ease?: boolean
 }
 
@@ -43,10 +59,10 @@ export function easeInOutCubic(p: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
 }
 
-/** Apply optional transition easing to linear progress. */
+/** Apply optional transition easing. Defaults on (only explicit false is linear). */
 export function easeTransitionProgress(p: number, ease?: boolean): number {
   const t = Math.min(1, Math.max(0, p))
-  return ease ? easeInOutCubic(t) : t
+  return ease === false ? t : easeInOutCubic(t)
 }
 
 /** Optional alpha mask applied inside the clip layout box. */
@@ -256,7 +272,7 @@ function slideOverlapWindow(
 ): {
   overlapStart: number
   overlapEnd: number
-  direction: NonNullable<CompositionTransitionOut["direction"]>
+  direction: "left" | "right" | "up" | "down"
   role: "in" | "out"
   ease: boolean
 } | null {
@@ -266,12 +282,16 @@ function slideOverlapWindow(
     const overlapStart = Math.max(clip.start, to.start)
     const overlapEnd = Math.min(clip.end, to.end)
     if (overlapEnd - overlapStart <= 0) return null
+    const dir = clip.transitionOut.direction
     return {
       overlapStart,
       overlapEnd,
-      direction: clip.transitionOut.direction ?? "left",
+      direction:
+        dir === "left" || dir === "right" || dir === "up" || dir === "down"
+          ? dir
+          : "left",
       role: "out",
-      ease: clip.transitionOut.ease === true,
+      ease: clip.transitionOut.ease !== false,
     }
   }
 
@@ -281,12 +301,16 @@ function slideOverlapWindow(
   const overlapStart = Math.max(from.start, clip.start)
   const overlapEnd = Math.min(from.end, clip.end)
   if (overlapEnd - overlapStart <= 0) return null
+  const dir = from.transitionOut.direction
   return {
     overlapStart,
     overlapEnd,
-    direction: from.transitionOut.direction ?? "left",
+    direction:
+      dir === "left" || dir === "right" || dir === "up" || dir === "down"
+        ? dir
+        : "left",
     role: "in",
-    ease: from.transitionOut.ease === true,
+    ease: from.transitionOut.ease !== false,
   }
 }
 
@@ -341,7 +365,7 @@ function slideProgress(
 }
 
 function slideOffsetForProgress(
-  direction: NonNullable<CompositionTransitionOut["direction"]>,
+  direction: "left" | "right" | "up" | "down",
   p: number,
   role: "in" | "out",
   compositionWidth: number,
@@ -360,8 +384,8 @@ function slideOffsetForProgress(
 }
 
 /**
- * CSS mask for wipe / smoothwipe / iris on the incoming clip during the
- * overlap. Empty after the transition window (fully revealed).
+ * CSS mask for wipe / smoothwipe / iris / clockwipe on the incoming clip
+ * during the overlap. Empty after the transition window (fully revealed).
  */
 export function compositionClipRevealMask(
   clip: CompositionClip,
@@ -383,7 +407,7 @@ export function compositionClipRevealMask(
 
   const p = easeTransitionProgress(
     Math.min(1, Math.max(0, t / transition.duration)),
-    transition.ease === true
+    transition.ease
   )
   /** Soft band width as a fraction of the wipe axis (smoothwipe). */
   const soft = 0.08
@@ -393,6 +417,13 @@ export function compositionClipRevealMask(
     // Hard edge; farthest-corner so p=1 reaches the box corners (full frame).
     const r = p * 100
     maskImage = `radial-gradient(circle farthest-corner at 50% 50%, #000 ${r}%, transparent ${r}%)`
+  } else if (transition.type === "clockwipe") {
+    // CSS conic-gradient: 0deg = 12 o'clock, positive angles clockwise.
+    const angle = p * 360
+    const cw = transition.direction !== "counterclockwise"
+    maskImage = cw
+      ? `conic-gradient(from 0deg at 50% 50%, #000 0deg ${angle}deg, transparent ${angle}deg 360deg)`
+      : `conic-gradient(from 0deg at 50% 50%, transparent 0deg ${360 - angle}deg, #000 ${360 - angle}deg 360deg)`
   } else {
     const dir = transition.direction ?? "left"
     const hard = transition.type === "wipe"

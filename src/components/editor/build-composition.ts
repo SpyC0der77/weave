@@ -14,9 +14,15 @@ import {
   type ViewportResolution,
 } from "@/components/editor/resolutions"
 import {
+  normalizeTransitionDirection,
   normalizeTransitionType,
+  transitionEaseEnabled,
+  usesClockDirection,
+  usesTransitionDirection,
+  usesTransitionEase,
   usesWipeDirection,
   type ClipTransitionOut,
+  type ClockWipeDirection,
   type WipeDirection,
 } from "@/components/editor/transitions"
 import type {
@@ -147,6 +153,10 @@ function isWipeDirection(value: unknown): value is WipeDirection {
     value === "up" ||
     value === "down"
   )
+}
+
+function isClockWipeDirection(value: unknown): value is ClockWipeDirection {
+  return value === "clockwise" || value === "counterclockwise"
 }
 
 /**
@@ -291,9 +301,13 @@ function transitionFromComposition(
   }
   if (usesWipeDirection(type) && isWipeDirection(raw.direction)) {
     transition.direction = raw.direction
+  } else if (usesClockDirection(type) && isClockWipeDirection(raw.direction)) {
+    transition.direction = raw.direction
+  } else if (usesTransitionDirection(type)) {
+    transition.direction = normalizeTransitionDirection(type, raw.direction)
   }
-  if (raw.ease === true) {
-    transition.ease = true
+  if (usesTransitionEase(type)) {
+    transition.ease = transitionEaseEnabled(raw.ease)
   }
   return transition
 }

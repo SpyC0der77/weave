@@ -51,7 +51,7 @@ type TimelineProps = {
   onDropTransition: (payload: {
     type: import("./transitions").TransitionType
     duration: number
-    direction?: import("./transitions").WipeDirection
+    direction?: import("./transitions").TransitionDirection
     trackId: string
     time: number
   }) => void

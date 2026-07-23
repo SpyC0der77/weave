@@ -26,14 +26,17 @@ import { cn } from "@/lib/utils"
 import { CIRCLE_MASK, NONE_MASK, type MaskType } from "./masks"
 import { FRAME_DURATION, snapToFrame } from "./timeline-snap"
 import {
+  CLOCK_WIPE_DIRECTIONS,
   DEFAULT_FADE_DURATION,
   MAX_FADE_DURATION,
+  transitionEaseEnabled,
   transitionLabel,
+  usesClockDirection,
   usesTransitionEase,
   usesWipeDirection,
   WIPE_DIRECTIONS,
+  type TransitionDirection,
   type TransitionType,
-  type WipeDirection,
 } from "./transitions"
 import type { TimelineClip } from "./types"
 
@@ -42,7 +45,7 @@ export type SelectedTransition = {
   toClipId: string
   type: TransitionType
   duration: number
-  direction?: WipeDirection
+  direction?: TransitionDirection
   ease?: boolean
   maxDuration: number
   fromName: string
@@ -66,7 +69,7 @@ type EffectsPanelProps = {
   onTransitionDurationChange: (fromClipId: string, duration: number) => void
   onTransitionDirectionChange: (
     fromClipId: string,
-    direction: WipeDirection
+    direction: TransitionDirection
   ) => void
   onTransitionEaseChange: (fromClipId: string, ease: boolean) => void
   onRemoveTransition: (fromClipId: string) => void
@@ -183,11 +186,20 @@ function TransitionEffects({
 }: {
   transition: SelectedTransition
   onDurationChange: (fromClipId: string, duration: number) => void
-  onDirectionChange: (fromClipId: string, direction: WipeDirection) => void
+  onDirectionChange: (
+    fromClipId: string,
+    direction: TransitionDirection
+  ) => void
   onEaseChange: (fromClipId: string, ease: boolean) => void
   onRemove: (fromClipId: string) => void
 }) {
-  const showDirection = usesWipeDirection(transition.type)
+  const wipeDirection = usesWipeDirection(transition.type)
+  const clockDirection = usesClockDirection(transition.type)
+  const showDirection = wipeDirection || clockDirection
+  const directionOptions = clockDirection
+    ? CLOCK_WIPE_DIRECTIONS
+    : WIPE_DIRECTIONS
+  const defaultDirection = clockDirection ? "clockwise" : "left"
   const showEase = usesTransitionEase(transition.type)
 
   return (
@@ -243,15 +255,15 @@ function TransitionEffects({
           <select
             id="transition-direction"
             className="h-7 w-full rounded-md border border-input bg-input/20 px-2 text-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
-            value={transition.direction ?? "left"}
+            value={transition.direction ?? defaultDirection}
             onChange={(e) =>
               onDirectionChange(
                 transition.fromClipId,
-                e.target.value as WipeDirection
+                e.target.value as TransitionDirection
               )
             }
           >
-            {WIPE_DIRECTIONS.map((opt) => (
+            {directionOptions.map((opt) => (
               <option key={opt.value} value={opt.value}>
                 {opt.label}
               </option>
@@ -271,7 +283,7 @@ function TransitionEffects({
             </Label>
             <Switch
               id="transition-ease"
-              checked={transition.ease === true}
+              checked={transitionEaseEnabled(transition.ease)}
               onCheckedChange={(checked) =>
                 onEaseChange(transition.fromClipId, checked)
               }
