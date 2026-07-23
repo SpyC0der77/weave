@@ -358,6 +358,9 @@ function revealTransitionDuration(transition) {
  * Spatial reveal for wipe / smoothwipe / iris on the incoming clip.
  * Uses geq + T (clip-local seconds before timeline setpts).
  * Prefer pushPreparedVideo's split path so geq only runs for this window.
+ *
+ * Always multiply by source alpha — forcing 255 in the revealed region turns
+ * transparent PNG pixels (typically black RGB) into an opaque black plate.
  */
 function buildRevealFilter(transition) {
   const d = revealTransitionDuration(transition)
@@ -370,12 +373,13 @@ function buildRevealFilter(transition) {
   // Ease defaults on; only explicit false is linear.
   const ease = transition.ease !== false
   const p = easeProgressExpr(`min(1\\,max(0\\,T/${ds}))`, ease)
+  const srcA = "alpha(X\\,Y)"
 
   let aExpr
   if (type === "iris") {
     aExpr =
-      `if(gte(T\\,${ds})\\,255\\,` +
-      `if(lte(hypot(X-W/2\\,Y-H/2)\\,hypot(W/2\\,H/2)*(${p}))\\,255\\,0))`
+      `if(gte(T\\,${ds})\\,${srcA}\\,` +
+      `if(lte(hypot(X-W/2\\,Y-H/2)\\,hypot(W/2\\,H/2)*(${p}))\\,${srcA}\\,0))`
   } else if (type === "clockwipe") {
     // Match CSS conic-gradient: 0 at 12 o'clock. Empirically FFmpeg
     // atan2(a,b) behaves like JS Math.atan2(a,b) here (not C's swapped args).
@@ -384,48 +388,50 @@ function buildRevealFilter(transition) {
     const angCcw = `mod(atan2(W/2-X\\,H/2-Y)+2*PI\\,2*PI)`
     const ang = dir === "counterclockwise" ? angCcw : angCw
     aExpr =
-      `if(gte(T\\,${ds})\\,255\\,` +
-      `if(lte(${ang}\\,2*PI*(${p}))\\,255\\,0))`
+      `if(gte(T\\,${ds})\\,${srcA}\\,` +
+      `if(lte(${ang}\\,2*PI*(${p}))\\,${srcA}\\,0))`
   } else if (type === "smoothwipe") {
     // Soft band ~8% of the wipe axis. Progress maps so the feather starts
     // fully off-screen and clears the far edge by p=1 (no end snap).
     const soft = 0.08
     const span = 1 + 2 * soft
+    const gate = (edgeExpr) =>
+      `${srcA}*clip((${edgeExpr})\\,0\\,255)/255`
     if (dir === "left") {
       aExpr =
-        `if(gte(T\\,${ds})\\,255\\,` +
-        `clip((W*(-${soft}+${span}*(${p}))-X)/(${soft}*W)*255\\,0\\,255))`
+        `if(gte(T\\,${ds})\\,${srcA}\\,` +
+        `${gate(`(W*(-${soft}+${span}*(${p}))-X)/(${soft}*W)*255`)})`
     } else if (dir === "right") {
       aExpr =
-        `if(gte(T\\,${ds})\\,255\\,` +
-        `clip((X-(W-W*(-${soft}+${span}*(${p}))))/(${soft}*W)*255\\,0\\,255))`
+        `if(gte(T\\,${ds})\\,${srcA}\\,` +
+        `${gate(`(X-(W-W*(-${soft}+${span}*(${p}))))/(${soft}*W)*255`)})`
     } else if (dir === "up") {
       aExpr =
-        `if(gte(T\\,${ds})\\,255\\,` +
-        `clip((H*(-${soft}+${span}*(${p}))-Y)/(${soft}*H)*255\\,0\\,255))`
+        `if(gte(T\\,${ds})\\,${srcA}\\,` +
+        `${gate(`(H*(-${soft}+${span}*(${p}))-Y)/(${soft}*H)*255`)})`
     } else {
       aExpr =
-        `if(gte(T\\,${ds})\\,255\\,` +
-        `clip((Y-(H-H*(-${soft}+${span}*(${p}))))/(${soft}*H)*255\\,0\\,255))`
+        `if(gte(T\\,${ds})\\,${srcA}\\,` +
+        `${gate(`(Y-(H-H*(-${soft}+${span}*(${p}))))/(${soft}*H)*255`)})`
     }
   } else {
     // Hard wipe
     if (dir === "left") {
       aExpr =
-        `if(gte(T\\,${ds})\\,255\\,` +
-        `if(lte(X\\,W*(${p}))\\,255\\,0))`
+        `if(gte(T\\,${ds})\\,${srcA}\\,` +
+        `if(lte(X\\,W*(${p}))\\,${srcA}\\,0))`
     } else if (dir === "right") {
       aExpr =
-        `if(gte(T\\,${ds})\\,255\\,` +
-        `if(gte(X\\,W-W*(${p}))\\,255\\,0))`
+        `if(gte(T\\,${ds})\\,${srcA}\\,` +
+        `if(gte(X\\,W-W*(${p}))\\,${srcA}\\,0))`
     } else if (dir === "up") {
       aExpr =
-        `if(gte(T\\,${ds})\\,255\\,` +
-        `if(lte(Y\\,H*(${p}))\\,255\\,0))`
+        `if(gte(T\\,${ds})\\,${srcA}\\,` +
+        `if(lte(Y\\,H*(${p}))\\,${srcA}\\,0))`
     } else {
       aExpr =
-        `if(gte(T\\,${ds})\\,255\\,` +
-        `if(gte(Y\\,H-H*(${p}))\\,255\\,0))`
+        `if(gte(T\\,${ds})\\,${srcA}\\,` +
+        `if(gte(Y\\,H-H*(${p}))\\,${srcA}\\,0))`
     }
   }
 
@@ -474,7 +480,7 @@ function pushPreparedVideo({
     filterParts.push(
       `[${s0}]trim=duration=${ds},setpts=PTS-STARTPTS,${revealFilter}[${a}]`
     )
-    // Layout already emits yuva420p with opaque alpha — no geq on the tail.
+    // Tail keeps source alpha (incl. transparent PNGs); no reveal geq needed.
     filterParts.push(`[${s1}]trim=start=${ds},setpts=PTS-STARTPTS[${b}]`)
     filterParts.push(`[${a}][${b}]concat=n=2:v=1:a=0[${mid}]`)
     filterParts.push(`[${mid}]${tail.replace(/^,/, "")}`)
