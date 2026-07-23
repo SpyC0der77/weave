@@ -17,29 +17,33 @@ type ClipFilmstripProps = {
 }
 
 /**
- * Pick how many filmstrip cells fit in the clip at ~native tile aspect.
- * Slightly stretch cells so they fill the clip edge-to-edge with no gaps.
+ * Pick filmstrip cells at native tile aspect. Cells are not stretched to fill
+ * the clip — overflow is cropped at the trailing edge.
  */
 function cellPlan(
   clipWidthPx: number,
   clipHeightPx: number,
   aspect: number
 ): { count: number; cellWidth: number } {
-  const naturalW = Math.max(1, clipHeightPx * Math.max(0.1, aspect))
-  const count = Math.max(1, Math.round(clipWidthPx / naturalW))
-  return { count, cellWidth: clipWidthPx / count }
+  const cellWidth = Math.max(1, clipHeightPx * Math.max(0.1, aspect))
+  const count = Math.max(1, Math.ceil(clipWidthPx / cellWidth))
+  return { count, cellWidth }
 }
 
-/** Map a timeline slot to a sprite frame within the clip's media range. */
+/**
+ * Map a filmstrip cell to a sprite frame by media time from the clip in-point.
+ * Cells are fixed-width in timeline px, so trimming the out-point only drops
+ * trailing cells — earlier frames stay put.
+ */
 function frameForSlot(
   slot: number,
-  count: number,
+  cellWidthPx: number,
+  pixelsPerSecond: number,
   mediaIn: number,
-  duration: number,
   sprite: MediaSpriteSheet
 ): number {
-  const u = count <= 1 ? 0.5 : (slot + 0.5) / count
-  const t = mediaIn + u * duration
+  const cellDur = cellWidthPx / Math.max(1e-6, pixelsPerSecond)
+  const t = mediaIn + slot * cellDur
   const index = Math.floor(t / Math.max(1e-6, sprite.interval))
   return Math.min(sprite.frameCount - 1, Math.max(0, index))
 }
@@ -70,10 +74,16 @@ export function ClipFilmstrip({
 
     const cells = []
     for (let i = 0; i < count; i++) {
-      const frame = frameForSlot(i, count, mediaIn, duration, sprite)
+      const frame = frameForSlot(
+        i,
+        cellWidth,
+        pixelsPerSecond,
+        mediaIn,
+        sprite
+      )
       cells.push(
         <div
-          key={`${i}-${frame}`}
+          key={i}
           className="h-full shrink-0 bg-black/40"
           style={{
             width: cellWidth,
