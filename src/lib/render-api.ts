@@ -6,13 +6,23 @@ import {
   readMediaBlob,
 } from "@/lib/media-store"
 import { probeHasAudio } from "@/lib/media-thumbs-client"
+import { buildRenderPlan } from "@/lib/translate-composition.mjs"
 
 export type RenderBackend = "wasm" | "wasm-mt" | "native"
+
+/**
+ * True when the build is meant to run without the Vite render API / host ffmpeg.
+ * Set `VITE_NO_SERVER=true` at build time (or in `.env`) for static deployments.
+ */
+export const NO_SERVER =
+  String(import.meta.env.VITE_NO_SERVER ?? "").toLowerCase() === "true"
 
 export const RENDER_BACKEND_OPTIONS: {
   value: RenderBackend
   label: string
   description: string
+  /** When true, option is unavailable (e.g. static / no-server deploy). */
+  disabled?: boolean
 }[] = [
   {
     value: "wasm",
@@ -27,8 +37,10 @@ export const RENDER_BACKEND_OPTIONS: {
   {
     value: "native",
     label: "Host, native ffmpeg",
-    description:
-      "Fastest. Requires the Vite server to be running and ffmpeg to be installed in your machine.",
+    description: NO_SERVER
+      ? "Unavailable: this build has no render server (VITE_NO_SERVER)."
+      : "Fastest. Requires the Vite server to be running and ffmpeg to be installed in your machine.",
+    disabled: NO_SERVER,
   },
 ]
 
@@ -199,26 +211,31 @@ export async function fetchRenderPlan(
     options?.audioPaths ?? (await resolveAudioPaths(mediaPaths))
   const preset = normalizeX264Preset(options?.preset)
 
-  const planRes = await fetch("/api/render/plan", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ composition, audioPaths, preset }),
-  })
+  try {
+    const plan = buildRenderPlan(composition, {
+      audioPaths,
+      preset,
+      relativeInputs: true,
+      skipExists: true,
+      outPath: "final.mp4",
+    })
 
-  const plan = (await planRes.json()) as Partial<RenderPlan> & {
-    error?: string
-  }
+    if (!plan.args?.length) {
+      throw new Error("Translator returned no ffmpeg args")
+    }
 
-  if (!planRes.ok || !plan.ok || !plan.args) {
-    throw new Error(plan.error || `Plan failed (${planRes.status})`)
-  }
-
-  return {
-    ok: true,
-    args: plan.args,
-    output: plan.output || "final.mp4",
-    mediaPaths: plan.mediaPaths?.length ? plan.mediaPaths : mediaPaths,
-    meta: plan.meta,
+    return {
+      ok: true,
+      args: plan.args,
+      output: plan.output || "final.mp4",
+      mediaPaths: plan.mediaPaths?.length ? plan.mediaPaths : mediaPaths,
+      meta: plan.meta as RenderPlan["meta"],
+    }
+  } catch (err) {
+    throw new Error(
+      err instanceof Error ? err.message : `Plan failed: ${String(err)}`,
+      { cause: err }
+    )
   }
 }
 
@@ -227,6 +244,12 @@ export async function requestServerRender(
   composition: CompositionDocument,
   options?: Omit<RenderRequestOptions, "backend">
 ): Promise<RenderResponse> {
+  if (NO_SERVER) {
+    throw new Error(
+      "Native render is unavailable in this build (VITE_NO_SERVER=true)."
+    )
+  }
+
   const onProgress = options?.onProgress
   const preset = normalizeX264Preset(options?.preset)
   const customArgs = options?.customArgs

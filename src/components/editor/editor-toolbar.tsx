@@ -43,6 +43,7 @@ import {
 } from "@/components/ui/tooltip"
 import {
   DEFAULT_X264_PRESET,
+  NO_SERVER,
   RENDER_BACKEND_OPTIONS,
   X264_PRESETS,
   formatFfmpegArgs,
@@ -91,14 +92,16 @@ export function EditorToolbar({
   const busy = rendering || resetting
   const presetIndex = X264_PRESETS.indexOf(preset)
   const hasCustomCommand = Boolean(customArgs?.length)
+  const effectiveBackend =
+    NO_SERVER && backend === "native" ? "wasm" : backend
   const backendOption =
-    RENDER_BACKEND_OPTIONS.find((option) => option.value === backend) ??
+    RENDER_BACKEND_OPTIONS.find((option) => option.value === effectiveBackend) ??
     RENDER_BACKEND_OPTIONS[0]!
 
   const startRender = () => {
     setPopoverOpen(false)
     onRender({
-      backend,
+      backend: effectiveBackend,
       preset,
       ...(customArgs?.length ? { customArgs } : {}),
     })
@@ -278,13 +281,14 @@ export function EditorToolbar({
                 Render using
               </Label>
               <Select
-                value={backend}
+                value={effectiveBackend}
                 onValueChange={(value) => {
                   if (
                     value === "wasm" ||
                     value === "wasm-mt" ||
                     value === "native"
                   ) {
+                    if (value === "native" && NO_SERVER) return
                     setBackend(value)
                   }
                 }}
@@ -297,6 +301,7 @@ export function EditorToolbar({
                     <SelectItem
                       key={option.value}
                       value={option.value}
+                      disabled={option.disabled}
                       description={option.description}
                     >
                       {option.label}

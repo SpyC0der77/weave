@@ -8,8 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "translate": "node scripts/translate-composition.mjs",
-    "render": "node scripts/translate-composition.mjs --run",
+    "translate": "node scripts/translate-composition-cli.mjs",
+    "render": "node scripts/translate-composition-cli.mjs --run",
     "thumbs": "node scripts/generate-media-thumbs.mjs"
   },
   "dependencies": {

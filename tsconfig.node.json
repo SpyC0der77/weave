@@ -19,5 +19,10 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["vite.config.ts", "server/vite-render-plugin.ts", "server/vite-media-plugin.ts"]
+  "include": [
+    "vite.config.ts",
+    "server/vite-render-plugin.ts",
+    "server/vite-media-plugin.ts",
+    "src/lib/translate-composition.d.mts"
+  ]
 }

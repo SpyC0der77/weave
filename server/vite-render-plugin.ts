@@ -1,11 +1,13 @@
 /**
  * Vite middleware:
  *   POST /api/render/stage  — upload one media file into the render workspace
- *   POST /api/render/plan   — composition → ffmpeg args (relative paths, for wasm)
+ *   POST /api/render/plan   — composition → ffmpeg args (shared translator, in-process)
  *   POST /api/render        — run native ffmpeg against staged media
  *   GET  /api/output/<file> — serve files from ./output
+ *
+ * Plan/graph building uses src/lib/translate-composition.mjs (same module as the browser).
  */
-import { spawn } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import {
   createReadStream,
   existsSync,
@@ -18,12 +20,16 @@ import { fileURLToPath } from "node:url"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { Plugin } from "vite"
 
+import {
+  buildRenderPlan,
+  translateComposition,
+} from "../src/lib/translate-composition.mjs"
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(__dirname, "..")
 const outputDir = path.join(root, "output")
 /** Staged browser media for server-side ffmpeg (`media/<file>` under here). */
 const stageDir = path.join(outputDir, "stage")
-const scriptPath = path.join(root, "scripts", "translate-composition.mjs")
 
 let rendering = false
 
@@ -85,6 +91,26 @@ function sanitizeStagePath(raw: string): string {
   return `media/${base}`
 }
 
+function mediaHasAudio(mediaPath: string): boolean {
+  const result = spawnSync(
+    "ffprobe",
+    [
+      "-v",
+      "error",
+      "-select_streams",
+      "a:0",
+      "-show_entries",
+      "stream=codec_type",
+      "-of",
+      "csv=p=0",
+      mediaPath,
+    ],
+    { encoding: "utf8" }
+  )
+  if (result.status !== 0) return false
+  return String(result.stdout ?? "").trim().length > 0
+}
+
 function runChild(
   command: string,
   args: string[],
@@ -123,22 +149,23 @@ function runChild(
   })
 }
 
-function runRender(compositionPath: string, preset = "medium") {
-  return runChild(
-    process.execPath,
-    [
-      scriptPath,
-      compositionPath,
-      "--run",
-      "--media",
-      stageDir,
-      "--out",
-      outputDir,
-      "--preset",
-      preset,
-    ],
-    root
-  )
+function runRender(
+  composition: { version?: number },
+  preset = "medium"
+) {
+  const plan = translateComposition(composition, {
+    outDir: outputDir,
+    mediaRoot: stageDir,
+    preset,
+    resolveMediaPath: (rel: string) => path.resolve(stageDir, rel),
+    mediaExists: (p: string) => existsSync(p),
+    mediaHasAudio: (p: string) => mediaHasAudio(p),
+  })
+  const job = plan.jobs[0]
+  if (!job?.args?.length) {
+    return Promise.reject(new Error("Translator returned no ffmpeg job"))
+  }
+  return runChild("ffmpeg", job.args, stageDir)
 }
 
 /** Run a user-edited ffmpeg argv against staged media (cwd = stage). */
@@ -147,81 +174,15 @@ function runCustomFfmpeg(customArgs: string[]) {
   // Ensure output lands in output/ even if the plan used a relative final.mp4.
   if (args.length > 0) {
     const last = args[args.length - 1]!
-    if (last === "final.mp4" || last.endsWith("/final.mp4") || last.endsWith("\\final.mp4")) {
+    if (
+      last === "final.mp4" ||
+      last.endsWith("/final.mp4") ||
+      last.endsWith("\\final.mp4")
+    ) {
       args[args.length - 1] = path.join(outputDir, "final.mp4")
     }
   }
   return runChild("ffmpeg", args, stageDir)
-}
-
-function runPlan(
-  compositionPath: string,
-  audioPaths: string[],
-  preset = "medium"
-): Promise<{
-  ok: boolean
-  args: string[]
-  output: string
-  mediaPaths: string[]
-  meta: Record<string, unknown>
-}> {
-  return new Promise((resolve, reject) => {
-    const args = [
-      scriptPath,
-      compositionPath,
-      "--plan-stdout",
-      "--out",
-      outputDir,
-      "--preset",
-      preset,
-    ]
-    if (audioPaths.length > 0) {
-      args.push("--audio-paths", audioPaths.join(","))
-    }
-
-    const child = spawn(process.execPath, args, {
-      cwd: root,
-      stdio: ["ignore", "pipe", "pipe"],
-      env: process.env,
-    })
-
-    let stdout = ""
-    let stderr = ""
-    child.stdout?.on("data", (d: Buffer) => {
-      stdout += d.toString()
-    })
-    child.stderr?.on("data", (d: Buffer) => {
-      const text = d.toString()
-      stderr += text
-      process.stderr.write(text)
-    })
-    child.on("error", reject)
-    child.on("exit", (code) => {
-      if (code !== 0) {
-        reject(
-          new Error(
-            `Plan failed (exit ${code})${stderr ? `: ${stderr.slice(-500)}` : ""}`
-          )
-        )
-        return
-      }
-      try {
-        resolve(JSON.parse(stdout) as {
-          ok: boolean
-          args: string[]
-          output: string
-          mediaPaths: string[]
-          meta: Record<string, unknown>
-        })
-      } catch (err) {
-        reject(
-          new Error(
-            `Plan returned invalid JSON: ${err instanceof Error ? err.message : String(err)}`
-          )
-        )
-      }
-    })
-  })
 }
 
 export function weaveRenderApi(): Plugin {
@@ -279,17 +240,6 @@ export function weaveRenderApi(): Plugin {
               return
             }
 
-            mkdirSync(outputDir, { recursive: true })
-            const compositionPath = path.join(
-              outputDir,
-              "composition.plan.json"
-            )
-            writeFileSync(
-              compositionPath,
-              JSON.stringify(composition, null, 2),
-              "utf8"
-            )
-
             const audioPaths = Array.isArray(body?.audioPaths)
               ? body.audioPaths.map((p) => String(p).replace(/\\/g, "/"))
               : []
@@ -298,8 +248,21 @@ export function weaveRenderApi(): Plugin {
                 ? body.preset.trim()
                 : "medium"
 
-            const plan = await runPlan(compositionPath, audioPaths, preset)
-            sendJson(res, 200, plan as unknown as Record<string, unknown>)
+            const plan = buildRenderPlan(composition, {
+              audioPaths,
+              preset,
+              relativeInputs: true,
+              skipExists: true,
+              outPath: "final.mp4",
+            })
+
+            sendJson(res, 200, {
+              ok: true,
+              args: plan.args,
+              output: plan.output,
+              mediaPaths: plan.mediaPaths,
+              meta: plan.meta,
+            })
           } catch (err) {
             console.error("[weave] Plan error:", err)
             sendJson(res, 500, {
@@ -371,7 +334,7 @@ export function weaveRenderApi(): Plugin {
               console.log(
                 `\n[weave] Starting server render (staged media, preset=${preset})…`
               )
-              await runRender(compositionPath, preset)
+              await runRender(composition, preset)
             }
             const elapsedMs = Date.now() - started
             const finalPath = path.join(outputDir, "final.mp4")
