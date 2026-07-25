@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Loader2 } from "lucide-react"
 import { toast } from "sonner"
 
 import type {
@@ -21,8 +22,11 @@ import {
 import { importMediaFile } from "@/lib/media-import"
 import { deleteStoredMedia } from "@/lib/media-store"
 import {
+  fetchRenderPlan,
   requestCompositionRender,
-  type RenderBackend,
+  type RenderProgress,
+  type RenderRequestOptions,
+  type X264Preset,
 } from "@/lib/render-api"
 
 import {
@@ -69,6 +73,53 @@ import {
   usePlaybackClockInstance,
 } from "./playback-clock"
 import { VideoPreview } from "./video-preview"
+
+/** Self-contained render toast — avoids Sonner description width blowout. */
+function showRenderProgressToast(
+  toastId: string | number,
+  progress: RenderProgress
+) {
+  if (progress.phase === "done") return
+  const pct = Math.round(Math.min(1, Math.max(0, progress.ratio ?? 0)) * 100)
+  toast.custom(
+    () => (
+      <div className="flex w-[356px] max-w-[calc(100vw-2rem)] items-start gap-3 rounded-lg border border-border bg-popover p-3.5 text-popover-foreground shadow-lg">
+        <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin text-muted-foreground" />
+        <div className="min-w-0 flex-1 overflow-hidden">
+          <p className="truncate text-sm font-medium leading-snug">
+            {progress.message}
+          </p>
+          <div className="mt-2 flex min-w-0 items-center gap-2">
+            <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full rounded-full bg-primary transition-[width] duration-150 ease-out"
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+            <span className="w-8 shrink-0 text-right tabular-nums text-[0.625rem] text-muted-foreground">
+              {pct}%
+            </span>
+          </div>
+          {progress.log ? (
+            <p
+              className="mt-1.5 font-mono text-[0.625rem] leading-tight text-muted-foreground"
+              title={progress.log}
+            >
+              {progress.log}
+            </p>
+          ) : null}
+        </div>
+      </div>
+    ),
+    {
+      id: toastId,
+      duration: Infinity,
+      // Transparent host; margin gives the floating close control room.
+      className:
+        "relative mt-3 ml-3 overflow-visible border-0 bg-transparent p-0 shadow-none",
+    }
+  )
+}
 
 export function Editor() {
   const playback = usePlaybackClockInstance()
@@ -925,7 +976,7 @@ export function Editor() {
   )
 
   const handleRender = useCallback(
-    async (backend: RenderBackend) => {
+    async (options: RenderRequestOptions) => {
       if (rendering) return
       if (clips.length === 0) {
         toast.error("Add at least one clip to the timeline before rendering")
@@ -934,21 +985,33 @@ export function Editor() {
 
       setRendering(true)
       const label =
-        backend === "wasm" ? "ffmpeg.wasm" : "server ffmpeg"
-      const toastId = toast.loading(`Rendering with ${label}…`)
+        options.backend === "native"
+          ? "native ffmpeg"
+          : options.backend === "wasm-mt"
+            ? "ffmpeg.wasm mt"
+            : "ffmpeg.wasm"
+      const toastId = "weave-render"
+      showRenderProgressToast(toastId, {
+        phase: "plan",
+        message: `Rendering with ${label}…`,
+        ratio: 0,
+      })
       try {
-        const result = await requestCompositionRender(composition, backend, {
-          onProgress: ({ message }) => {
-            toast.loading(message, { id: toastId })
+        const result = await requestCompositionRender(composition, {
+          ...options,
+          onProgress: (progress) => {
+            showRenderProgressToast(toastId, progress)
           },
         })
+        // Custom → success must dismiss first; reusing the id leaves the
+        // progress card nested inside Sonner's success chrome.
+        toast.dismiss(toastId)
         const seconds = ((result.elapsedMs ?? 0) / 1000).toFixed(1)
         toast.success(`Render finished in ${seconds}s`, {
-          id: toastId,
           description:
-            result.backend === "wasm"
-              ? "Download ready"
-              : (result.output ?? "output/final.mp4"),
+            result.backend === "native"
+              ? (result.output ?? "output/final.mp4")
+              : "Download ready",
           action: result.url
             ? {
                 label: "Open",
@@ -967,14 +1030,24 @@ export function Editor() {
               : undefined,
         })
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Render failed", {
-          id: toastId,
-        })
+        toast.dismiss(toastId)
+        toast.error(err instanceof Error ? err.message : "Render failed")
       } finally {
         setRendering(false)
       }
     },
     [clips.length, composition, rendering]
+  )
+
+  const handleFetchPlan = useCallback(
+    async (preset: X264Preset) => {
+      if (clips.length === 0) {
+        throw new Error("Add at least one clip before editing the command")
+      }
+      const plan = await fetchRenderPlan(composition, { preset })
+      return plan.args
+    },
+    [clips.length, composition]
   )
 
   const handleImportComposition = useCallback(
@@ -1038,7 +1111,8 @@ export function Editor() {
           onOpenSettings={() => setSettingsOpen(true)}
           onImport={(file) => void handleImportComposition(file)}
           onExport={() => downloadCompositionJson(composition)}
-          onRender={(backend) => void handleRender(backend)}
+          onRender={(options) => void handleRender(options)}
+          onFetchPlan={handleFetchPlan}
           onResetProject={() => void handleResetProject()}
         />
 

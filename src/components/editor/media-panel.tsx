@@ -67,12 +67,14 @@ function MediaThumb({ item }: { item: MediaItem }) {
           <MediaIcon type={item.type} />
         </div>
       )}
-      <Badge
-        variant="secondary"
-        className="absolute right-1 bottom-1 bg-black/60 text-white"
-      >
-        {formatDuration(item.duration)}
-      </Badge>
+      {item.type !== "image" ? (
+        <Badge
+          variant="secondary"
+          className="absolute right-1 bottom-1 bg-black/60 text-white"
+        >
+          {formatDuration(item.duration)}
+        </Badge>
+      ) : null}
     </div>
   )
 }

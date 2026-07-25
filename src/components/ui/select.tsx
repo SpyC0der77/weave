@@ -111,23 +111,44 @@ function SelectLabel({
 function SelectItem({
   className,
   children,
+  description,
   ...props
-}: SelectPrimitive.Item.Props) {
+}: SelectPrimitive.Item.Props & {
+  description?: React.ReactNode
+}) {
   return (
     <SelectPrimitive.Item
       data-slot="select-item"
       className={cn(
-        "relative flex min-h-7 w-full cursor-default items-center gap-2 rounded-md px-2 py-1 text-xs/relaxed outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2",
+        "relative flex w-full cursor-default rounded-md py-1.5 pr-8 pl-2 text-xs/relaxed outline-hidden select-none focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
+        description
+          ? "flex-col items-start gap-0.5"
+          : "min-h-7 flex-row items-center gap-2",
         className
       )}
       {...props}
     >
-      <SelectPrimitive.ItemText className="flex flex-1 shrink-0 gap-2 whitespace-nowrap">
+      <SelectPrimitive.ItemText
+        className={cn(
+          "flex flex-1 gap-2",
+          description ? "w-full whitespace-normal" : "shrink-0 whitespace-nowrap"
+        )}
+      >
         {children}
       </SelectPrimitive.ItemText>
+      {description ? (
+        <span className="w-full text-[0.625rem] leading-snug font-normal whitespace-normal text-muted-foreground">
+          {description}
+        </span>
+      ) : null}
       <SelectPrimitive.ItemIndicator
         render={
-          <span className="pointer-events-none absolute right-2 flex items-center justify-center" />
+          <span
+            className={cn(
+              "pointer-events-none absolute right-2 flex items-center justify-center",
+              description ? "top-2" : "top-1/2 -translate-y-1/2"
+            )}
+          />
         }
       >
         <CheckIcon className="pointer-events-none" />

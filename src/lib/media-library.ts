@@ -30,10 +30,9 @@ const DEFAULT_PUBLIC_MEDIA: ReadonlyArray<{
   name: string
   type: MediaType
 }> = [
-  { name: "alexguz-funk-amp-breakbeat-541097.mp3", type: "audio" },
-  { name: "black_1920x1080.png", type: "image" },
+  { name: "carefree_1min.mp3", type: "audio" },
   { name: "butterfly.mp4", type: "video" },
-  { name: "sample__1080__libx264__aac__30s__video.mp4", type: "video" },
+  { name: "big_buck_bunny_30s.mp4", type: "video" },
   { name: "smiley.png", type: "image" },
 ]
 

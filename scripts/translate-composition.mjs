@@ -28,8 +28,30 @@ import process from "node:process"
 const FPS = 30
 const SAMPLE_RATE = 48000
 
+const X264_PRESETS = [
+  "ultrafast",
+  "superfast",
+  "veryfast",
+  "faster",
+  "fast",
+  "medium",
+  "slow",
+  "slower",
+  "veryslow",
+]
+
 function ffmpegBaseArgs() {
   return ["-y", "-hide_banner", "-stats", "-loglevel", "warning"]
+}
+
+function normalizeX264Preset(value) {
+  const preset = String(value ?? "medium").toLowerCase()
+  if (!X264_PRESETS.includes(preset)) {
+    throw new Error(
+      `Invalid x264 preset "${value}". Use one of: ${X264_PRESETS.join(", ")}`
+    )
+  }
+  return preset
 }
 
 // ---------------------------------------------------------------------------
@@ -43,6 +65,7 @@ function printHelp() {
 Options:
   --out <dir>       Output directory (default: ./output)
   --media <dir>     Root for relative media paths (default: cwd)
+  --preset <name>   libx264 preset (default: medium)
   --run             Execute the generated ffmpeg command
   --print           Print the full ffmpeg command
   --help            Show help
@@ -66,6 +89,8 @@ function parseArgs(argv) {
     audioPaths: null,
     /** Skip existsSync checks (plan-only / wasm). */
     skipExists: false,
+    /** libx264 -preset */
+    preset: "medium",
   }
 
   const positional = []
@@ -102,6 +127,10 @@ function parseArgs(argv) {
         .split(",")
         .map((p) => p.trim().replace(/\\/g, "/"))
         .filter(Boolean)
+      continue
+    }
+    if (arg === "--preset") {
+      args.preset = normalizeX264Preset(argv[++i] ?? "medium")
       continue
     }
     if (arg === "--out") {
@@ -670,6 +699,7 @@ function buildSinglePassJob(doc, mediaRoot, outPath, options = {}) {
 
   const relativeInputs = options.relativeInputs === true
   const skipExists = options.skipExists === true || relativeInputs
+  const x264Preset = normalizeX264Preset(options.preset ?? "medium")
   const audioPathSet =
     options.audioPaths instanceof Set
       ? options.audioPaths
@@ -876,7 +906,7 @@ function buildSinglePassJob(doc, mediaRoot, outPath, options = {}) {
     "-c:v",
     "libx264",
     "-preset",
-    "veryfast",
+    x264Preset,
     "-crf",
     "20",
     "-pix_fmt",
@@ -962,6 +992,7 @@ async function main() {
     relativeInputs: options.relativeInputs,
     skipExists: options.skipExists,
     audioPaths: options.audioPaths,
+    preset: options.preset,
   }
   const plan = translateComposition(doc, jobOptions)
 

@@ -85,25 +85,17 @@ function sanitizeStagePath(raw: string): string {
   return `media/${base}`
 }
 
-function runRender(compositionPath: string) {
-  return new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
-    const child = spawn(
-      process.execPath,
-      [
-        scriptPath,
-        compositionPath,
-        "--run",
-        "--media",
-        stageDir,
-        "--out",
-        outputDir,
-      ],
-      {
-        cwd: root,
-        stdio: ["ignore", "pipe", "pipe"],
-        env: process.env,
-      }
-    )
+function runChild(
+  command: string,
+  args: string[],
+  cwd: string
+): Promise<{ stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: process.env,
+    })
 
     let stdout = ""
     let stderr = ""
@@ -118,12 +110,12 @@ function runRender(compositionPath: string) {
       process.stderr.write(text)
     })
     child.on("error", reject)
-    child.on("exit", (code) => {
+    child.on("close", (code) => {
       if (code === 0) resolve({ stdout, stderr })
       else {
         reject(
           new Error(
-            `Render failed (exit ${code})${stderr ? `: ${stderr.slice(-500)}` : ""}`
+            `${command} exited with code ${code}\n${stderr.slice(-2000)}`
           )
         )
       }
@@ -131,9 +123,41 @@ function runRender(compositionPath: string) {
   })
 }
 
+function runRender(compositionPath: string, preset = "medium") {
+  return runChild(
+    process.execPath,
+    [
+      scriptPath,
+      compositionPath,
+      "--run",
+      "--media",
+      stageDir,
+      "--out",
+      outputDir,
+      "--preset",
+      preset,
+    ],
+    root
+  )
+}
+
+/** Run a user-edited ffmpeg argv against staged media (cwd = stage). */
+function runCustomFfmpeg(customArgs: string[]) {
+  const args = customArgs[0] === "ffmpeg" ? customArgs.slice(1) : [...customArgs]
+  // Ensure output lands in output/ even if the plan used a relative final.mp4.
+  if (args.length > 0) {
+    const last = args[args.length - 1]!
+    if (last === "final.mp4" || last.endsWith("/final.mp4") || last.endsWith("\\final.mp4")) {
+      args[args.length - 1] = path.join(outputDir, "final.mp4")
+    }
+  }
+  return runChild("ffmpeg", args, stageDir)
+}
+
 function runPlan(
   compositionPath: string,
-  audioPaths: string[]
+  audioPaths: string[],
+  preset = "medium"
 ): Promise<{
   ok: boolean
   args: string[]
@@ -148,6 +172,8 @@ function runPlan(
       "--plan-stdout",
       "--out",
       outputDir,
+      "--preset",
+      preset,
     ]
     if (audioPaths.length > 0) {
       args.push("--audio-paths", audioPaths.join(","))
@@ -242,6 +268,7 @@ export function weaveRenderApi(): Plugin {
             const body = (await readJsonBody(req)) as {
               composition?: { version?: number }
               audioPaths?: string[]
+              preset?: string
             } | null
             const composition = body?.composition
             if (!composition || composition.version !== 1) {
@@ -266,8 +293,12 @@ export function weaveRenderApi(): Plugin {
             const audioPaths = Array.isArray(body?.audioPaths)
               ? body.audioPaths.map((p) => String(p).replace(/\\/g, "/"))
               : []
+            const preset =
+              typeof body?.preset === "string" && body.preset.trim()
+                ? body.preset.trim()
+                : "medium"
 
-            const plan = await runPlan(compositionPath, audioPaths)
+            const plan = await runPlan(compositionPath, audioPaths, preset)
             sendJson(res, 200, plan as unknown as Record<string, unknown>)
           } catch (err) {
             console.error("[weave] Plan error:", err)
@@ -289,16 +320,33 @@ export function weaveRenderApi(): Plugin {
           }
 
           try {
-            const composition = (await readJsonBody(req)) as {
+            const body = (await readJsonBody(req)) as {
               version?: number
+              composition?: { version?: number }
+              preset?: string
+              customArgs?: string[]
             } | null
-            if (!composition || composition.version !== 1) {
+            // Accept either bare composition or { composition, preset }.
+            const composition =
+              body && body.version === 1
+                ? body
+                : body?.composition && body.composition.version === 1
+                  ? body.composition
+                  : null
+            if (!composition) {
               sendJson(res, 400, {
                 ok: false,
                 error: "Body must be a composition document (version: 1)",
               })
               return
             }
+            const preset =
+              body && typeof body.preset === "string" && body.preset.trim()
+                ? body.preset.trim()
+                : "medium"
+            const customArgs = Array.isArray(body?.customArgs)
+              ? body.customArgs.map((a) => String(a))
+              : []
 
             mkdirSync(outputDir, { recursive: true })
             mkdirSync(path.join(stageDir, "media"), { recursive: true })
@@ -314,8 +362,17 @@ export function weaveRenderApi(): Plugin {
 
             rendering = true
             const started = Date.now()
-            console.log("\n[weave] Starting server render (staged media)…")
-            await runRender(compositionPath)
+            if (customArgs.length > 0) {
+              console.log(
+                `\n[weave] Starting server render (custom ffmpeg, ${customArgs.length} args)…`
+              )
+              await runCustomFfmpeg(customArgs)
+            } else {
+              console.log(
+                `\n[weave] Starting server render (staged media, preset=${preset})…`
+              )
+              await runRender(compositionPath, preset)
+            }
             const elapsedMs = Date.now() - started
             const finalPath = path.join(outputDir, "final.mp4")
 

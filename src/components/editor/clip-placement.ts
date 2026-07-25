@@ -325,13 +325,18 @@ export function resolveLeftTrim(
   const minStart = prev ? prev.start + prev.duration - allowed : 0
   const maxStart = timelineOut - MIN_CLIP_DURATION
 
-  // Limited by available media to the left (mediaIn >= 0)
-  const earliestByMedia = timelineOut - mediaOut
+  // Limited by available media to the left (mediaIn >= 0). Stills have no
+  // source timeline — they can shrink from either edge freely.
+  const earliestByMedia =
+    clip.type === "image"
+      ? Number.NEGATIVE_INFINITY
+      : timelineOut - mediaOut
   const start = snapToFrame(
     Math.min(maxStart, Math.max(minStart, earliestByMedia, desiredStart))
   )
   const duration = snapToFrame(timelineOut - start)
-  const mediaIn = snapToFrame(mediaOut - duration)
+  const mediaIn =
+    clip.type === "image" ? 0 : snapToFrame(mediaOut - duration)
 
   return {
     start,
@@ -351,7 +356,11 @@ export function resolveRightTrim(
   const maxByNeighbor = next
     ? next.start + allowed
     : Number.POSITIVE_INFINITY
-  const maxByMedia = clip.start + (clip.sourceDuration - clip.mediaIn)
+  // Images are stills — stretch freely past the default placement duration.
+  const maxByMedia =
+    clip.type === "image"
+      ? Number.POSITIVE_INFINITY
+      : clip.start + (clip.sourceDuration - clip.mediaIn)
   const minEnd = clip.start + MIN_CLIP_DURATION
 
   const end = snapToFrame(
