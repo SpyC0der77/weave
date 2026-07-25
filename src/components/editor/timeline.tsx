@@ -11,6 +11,12 @@ import {
 import { Film, Image, Music2, Scissors, Trash2, ZoomIn, ZoomOut } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import {
@@ -84,6 +90,12 @@ type TimelineProps = {
   }) => void
   onDeleteClips: (clipIds: string[]) => void
   onSplitClip: () => void
+  onAddVideoTrack?: () => void
+  onAddAudioTrack?: () => void
+  onDeleteTrack?: (trackId: string) => void
+  canAddVideoTrack?: boolean
+  canAddAudioTrack?: boolean
+  canDeleteTrack?: (trackId: string) => boolean
   resolveTrackId: (
     mediaType: TimelineClip["type"],
     trackId: string
@@ -92,7 +104,7 @@ type TimelineProps = {
 
 const TRACK_HEIGHT = 72
 const RULER_HEIGHT = 28
-const LABEL_WIDTH = 56
+const LABEL_WIDTH = 64
 /** Clip bar inset from track (top-1 + bottom-1). */
 const CLIP_VERTICAL_INSET = 8
 const CLIP_HEIGHT = TRACK_HEIGHT - CLIP_VERTICAL_INSET
@@ -157,6 +169,12 @@ export function Timeline({
   onTrimClip,
   onDeleteClips,
   onSplitClip,
+  onAddVideoTrack,
+  onAddAudioTrack,
+  onDeleteTrack,
+  canAddVideoTrack = true,
+  canAddAudioTrack = true,
+  canDeleteTrack,
   resolveTrackId,
 }: TimelineProps) {
   const playback = usePlaybackClock()
@@ -985,9 +1003,33 @@ export function Timeline({
             style={{ height: RULER_HEIGHT }}
           >
             <div
-              className="sticky left-0 z-30 shrink-0 border-r border-border bg-background"
+              className="sticky left-0 z-30 flex shrink-0 items-center justify-center gap-0.5 border-r border-border bg-background px-0.5"
               style={{ width: LABEL_WIDTH }}
-            />
+              onPointerDown={(event) => event.stopPropagation()}
+            >
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-6 min-w-0 flex-1 px-1 text-[0.625rem] font-semibold"
+                aria-label="Add video track"
+                disabled={!canAddVideoTrack || !onAddVideoTrack}
+                onClick={onAddVideoTrack}
+              >
+                +V
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-6 min-w-0 flex-1 px-1 text-[0.625rem] font-semibold"
+                aria-label="Add audio track"
+                disabled={!canAddAudioTrack || !onAddAudioTrack}
+                onClick={onAddAudioTrack}
+              >
+                +A
+              </Button>
+            </div>
             <div
               className={cn(
                 "relative cursor-ew-resize",
@@ -1031,15 +1073,35 @@ export function Timeline({
                 onDragOver={(e) => handleTrackDragOver(e, track.id)}
                 onDrop={(e) => handleTrackDrop(e, track.id)}
               >
-                <div
-                  data-track-label
-                  className="sticky left-0 z-10 flex shrink-0 items-center justify-center border-r border-border bg-muted/30"
-                  style={{ width: LABEL_WIDTH }}
-                >
-                  <span className="font-mono text-[0.625rem] font-medium text-muted-foreground">
-                    {track.name}
-                  </span>
-                </div>
+                <ContextMenu>
+                  <ContextMenuTrigger
+                    render={
+                      <div
+                        data-track-label
+                        className="sticky left-0 z-10 flex shrink-0 items-center justify-center border-r border-border bg-muted/30"
+                        style={{ width: LABEL_WIDTH }}
+                        onPointerDown={(event) => event.stopPropagation()}
+                      />
+                    }
+                  >
+                    <span className="font-mono text-[0.625rem] font-medium text-muted-foreground">
+                      {track.name}
+                    </span>
+                  </ContextMenuTrigger>
+                  <ContextMenuContent>
+                    <ContextMenuItem
+                      variant="destructive"
+                      disabled={
+                        !onDeleteTrack ||
+                        (canDeleteTrack ? !canDeleteTrack(track.id) : false)
+                      }
+                      onClick={() => onDeleteTrack?.(track.id)}
+                    >
+                      <Trash2 />
+                      Delete track
+                    </ContextMenuItem>
+                  </ContextMenuContent>
+                </ContextMenu>
                 <div
                   className={cn(
                     "relative bg-[repeating-linear-gradient(90deg,var(--border)_0,var(--border)_1px,transparent_1px,transparent_calc(var(--pps)*1px))]",

@@ -42,11 +42,18 @@ import { EditorToolbar } from "./editor-toolbar"
 import { EffectsPanel } from "./effects-panel"
 import { MediaPanel } from "./media-panel"
 import {
-  TRACKS,
+  appendAudioTrack,
+  appendVideoTrack,
+  canAddAudioTrack,
+  canAddVideoTrack,
+  canRemoveTrack,
   clipColorFor,
   clipDisplayName,
   computeTimelineDuration,
+  createDefaultTracks,
   defaultTrackIdFor,
+  removeTrack,
+  tracksFromCompositionLayers,
 } from "./mock-data"
 import { maskFromType, type MaskType } from "./masks"
 import { DEFAULT_RESOLUTION, type ViewportResolution } from "./resolutions"
@@ -135,6 +142,7 @@ export function Editor() {
     string | null
   >(null)
   const [clips, setClips] = useState<TimelineClip[]>([])
+  const [tracks, setTracks] = useState(() => createDefaultTracks())
   const [pixelsPerSecond, setPixelsPerSecond] = useState(48)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [rendering, setRendering] = useState(false)
@@ -230,6 +238,7 @@ export function Editor() {
     const toastId = toast.loading("Resetting project…")
     try {
       setClips([])
+      setTracks(createDefaultTracks())
       setSelectedClipIds([])
       setSelectedTransitionId(null)
       setSelectedMediaId(null)
@@ -322,11 +331,11 @@ export function Editor() {
     () =>
       buildCompositionDocument({
         clips,
-        tracks: TRACKS,
+        tracks,
         width: resolution.width,
         height: resolution.height,
       }),
-    [clips, resolution.height, resolution.width]
+    [clips, resolution.height, resolution.width, tracks]
   )
 
   const resolveSrc = useMemo(
@@ -378,14 +387,52 @@ export function Editor() {
 
   const resolveTrackId = useCallback(
     (mediaType: MediaItem["type"], trackId: string) => {
-      const track = TRACKS.find((t) => t.id === trackId)
+      const track = tracks.find((t) => t.id === trackId)
       const compatible =
         track &&
         ((mediaType === "audio" && track.type === "audio") ||
           (mediaType !== "audio" && track.type === "video"))
-      return compatible ? trackId : defaultTrackIdFor(mediaType)
+      return compatible ? trackId : defaultTrackIdFor(mediaType, tracks)
     },
-    []
+    [tracks]
+  )
+
+  const handleAddVideoTrack = useCallback(() => {
+    setTracks((prev) => appendVideoTrack(prev))
+  }, [])
+
+  const handleAddAudioTrack = useCallback(() => {
+    setTracks((prev) => appendAudioTrack(prev))
+  }, [])
+
+  const handleDeleteTrack = useCallback(
+    (trackId: string) => {
+      if (!canRemoveTrack(tracks, trackId)) return
+
+      const removedClipIds = new Set(
+        clips
+          .filter((clip) => clip.trackId === trackId)
+          .map((clip) => clip.id)
+      )
+
+      setTracks((prev) => removeTrack(prev, trackId))
+      setClips((prev) => {
+        let next = prev
+        for (const id of removedClipIds) {
+          next = clearTransitionsInvolving(next, id)
+        }
+        return next.filter((clip) => clip.trackId !== trackId)
+      })
+      if (removedClipIds.size > 0) {
+        setSelectedClipIds((current) =>
+          current.filter((id) => !removedClipIds.has(id))
+        )
+      }
+      setSelectedTransitionId((current) =>
+        current && removedClipIds.has(current) ? null : current
+      )
+    },
+    [clips, tracks]
   )
 
   const constrainPlacement = useCallback(
@@ -1056,13 +1103,15 @@ export function Editor() {
       const toastId = toast.loading(`Importing ${file.name}…`)
       try {
         const document = await readCompositionFile(file)
+        const nextTracks = tracksFromCompositionLayers(document.layers)
         const imported = timelineFromComposition(
           document,
           mediaItems,
-          TRACKS
+          nextTracks
         )
         previousResolutionRef.current = imported.resolution
         setResolution(imported.resolution)
+        setTracks(nextTracks)
         setClips(reconcileTransitions(imported.clips))
         setSelectedClipIds([])
         setSelectedTransitionId(null)
@@ -1147,7 +1196,7 @@ export function Editor() {
                   onDropMedia={(mediaId) =>
                     handleDropMedia({
                       mediaId,
-                      trackId: "v1",
+                      trackId: defaultTrackIdFor("video", tracks),
                       start: playback.getTime(),
                     })
                   }
@@ -1191,7 +1240,7 @@ export function Editor() {
 
           <ResizablePanel defaultSize="38" minSize="22" className="min-h-0">
             <Timeline
-              tracks={TRACKS}
+              tracks={tracks}
               clips={clips}
               duration={timelineDuration}
               selectedClipIds={selectedClipIds}
@@ -1214,6 +1263,12 @@ export function Editor() {
               onTrimClip={handleTrimClip}
               onDeleteClips={handleDeleteClips}
               onSplitClip={handleSplitClip}
+              onAddVideoTrack={handleAddVideoTrack}
+              onAddAudioTrack={handleAddAudioTrack}
+              onDeleteTrack={handleDeleteTrack}
+              canAddVideoTrack={canAddVideoTrack(tracks)}
+              canAddAudioTrack={canAddAudioTrack(tracks)}
+              canDeleteTrack={(trackId) => canRemoveTrack(tracks, trackId)}
               resolveTrackId={resolveTrackId}
             />
           </ResizablePanel>
