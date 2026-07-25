@@ -2,7 +2,8 @@
 
 Weave is a browser-based timeline editor. You arrange clips on a timeline; Weave serializes that timeline to a composition JSON document and compiles it into a single ffmpeg command.
 
-> This README is incomplete. I may expand it later.
+**[Try it live](https://weave.salviano.xyz)**
+
 
 ## Install
 
@@ -89,6 +90,9 @@ A short example of the timeline definition:
 ```
 
 Clips use timeline `start`/`end` and source `in`/`out` in seconds. Optional fields cover layout, fades, volume, masks, EQ, and transitions.
+
+> This README is incomplete. I may expand it later.
+
 
 ## Demo Assets Attributions
 
