@@ -7,26 +7,33 @@ import { weaveRenderApi } from './server/vite-render-plugin.ts'
 import { weaveMediaApi } from './server/vite-media-plugin.ts'
 
 // https://vite.dev/config/
-export default defineConfig({
-  plugins: [react(), tailwindcss(), weaveRenderApi(), weaveMediaApi()],
-  resolve: {
-    alias: {
-      '@': path.resolve(__dirname, './src'),
+export default defineConfig(({ mode }) => {
+  const noServer = mode === 'no-server'
+
+  return {
+    define: {
+      __NO_SERVER__: JSON.stringify(noServer),
     },
-  },
-  // Browser OPFS is the media source of truth; defaults are seeded from
-  // public/media/. Ignore media/output writes so large assets don't thrash HMR.
-  // COOP/COEP enable ffmpeg.wasm (SharedArrayBuffer).
-  server: {
-    headers: {
-      'Cross-Origin-Opener-Policy': 'same-origin',
-      'Cross-Origin-Embedder-Policy': 'require-corp',
+    plugins: [react(), tailwindcss(), weaveRenderApi(), weaveMediaApi()],
+    resolve: {
+      alias: {
+        '@': path.resolve(__dirname, './src'),
+      },
     },
-    watch: {
-      ignored: ['**/media/**', '**/public/media/**', '**/output/**'],
+    // Browser OPFS is the media source of truth; defaults are seeded from
+    // public/media/. Ignore media/output writes so large assets don't thrash HMR.
+    // COOP/COEP enable ffmpeg.wasm (SharedArrayBuffer).
+    server: {
+      headers: {
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Embedder-Policy': 'require-corp',
+      },
+      watch: {
+        ignored: ['**/media/**', '**/public/media/**', '**/output/**'],
+      },
     },
-  },
-  optimizeDeps: {
-    exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util'],
-  },
+    optimizeDeps: {
+      exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util'],
+    },
+  }
 })

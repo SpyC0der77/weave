@@ -6,8 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "build:cf": "tsc -b && vite build --mode cloudflare",
-    "deploy": "pnpm run build:cf && wrangler deploy",
+    "build:no-server": "tsc -b && vite build --mode no-server",
+    "deploy": "pnpm run build:no-server && wrangler deploy",
     "lint": "eslint .",
     "preview": "vite preview",
     "translate": "node scripts/translate-composition-cli.mjs",
