@@ -10,13 +10,17 @@ import { buildRenderPlan } from "@/lib/translate-composition.mjs"
 
 export type RenderBackend = "wasm" | "wasm-mt" | "native"
 
+/**
+ * True unless Vite was started with `--mode with-server` (see vite.config.ts).
+ * Default builds / static deploys have no host render API.
+ */
 export const NO_SERVER = __NO_SERVER__
 
 export const RENDER_BACKEND_OPTIONS: {
   value: RenderBackend
   label: string
   description: string
-  /** When true, option is unavailable (e.g. static / no-server deploy). */
+  /** When true, option is unavailable (static / no-server deploy). */
   disabled?: boolean
 }[] = [
   {
@@ -33,7 +37,7 @@ export const RENDER_BACKEND_OPTIONS: {
     value: "native",
     label: "Host, native ffmpeg",
     description: NO_SERVER
-      ? "Unavailable: this build has no render server (--mode no-server)."
+      ? "Fastest. Requires the Vite server to be running and ffmpeg to be installed in your machine. (N/A)"
       : "Fastest. Requires the Vite server to be running and ffmpeg to be installed in your machine.",
     disabled: NO_SERVER,
   },
@@ -241,7 +245,7 @@ export async function requestServerRender(
 ): Promise<RenderResponse> {
   if (NO_SERVER) {
     throw new Error(
-      "Native render is unavailable in this build (--mode no-server)."
+      "Native render is unavailable in this build (no host render server)."
     )
   }
 

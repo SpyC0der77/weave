@@ -4,10 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --mode with-server",
     "build": "tsc -b && vite build",
-    "build:no-server": "tsc -b && vite build --mode no-server",
-    "deploy": "pnpm run build:no-server && wrangler deploy",
+    "deploy": "pnpm run build && wrangler deploy",
     "lint": "eslint .",
     "preview": "vite preview",
     "translate": "node scripts/translate-composition-cli.mjs",

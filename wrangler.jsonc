@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "weave",
+  // Assets-only: no Worker script / render API. Plain `vite build` disables Host.
   "compatibility_date": "2026-07-25",
   "assets": {
     "directory": "./dist",

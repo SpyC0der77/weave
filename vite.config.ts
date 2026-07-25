@@ -6,9 +6,16 @@ import tailwindcss from '@tailwindcss/vite'
 import { weaveRenderApi } from './server/vite-render-plugin.ts'
 import { weaveMediaApi } from './server/vite-media-plugin.ts'
 
-// https://vite.dev/config/
+/**
+ * Host / native ffmpeg is OFF by default (static deploys, Cloudflare, plain
+ * `vite build`). Opt in only for local Vite with the render API:
+ *
+ *   vite --mode with-server   # used by `pnpm run dev`
+ */
 export default defineConfig(({ mode }) => {
-  const noServer = mode === 'no-server'
+  const withServer =
+    mode === 'with-server' || process.argv.includes('--with-server')
+  const noServer = !withServer
 
   return {
     define: {
