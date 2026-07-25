@@ -1,75 +1,111 @@
-# React + TypeScript + Vite
+# Weave: A Web Video Editor that Outputs an FFmpeg Command
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Weave is a browser-based timeline editor. You arrange clips on a timeline; Weave serializes that timeline to a composition JSON document and compiles it into a single ffmpeg command.
 
-Currently, two official plugins are available:
+> This README is incomplete. I may expand it later.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Install
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
+```bash
+pnpm install
+pnpm run dev
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+## How it works
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+1. **Edit**: Drag clips on a multi-track timeline (trims, fades, layouts, masks, transitions, color EQ).
+2. **Compose**: The editor builds a `CompositionDocument`that describes layers, clip timing, and effects.
+3. **Preview**: `CompositionPreview` plays that document in the browser by approximating ffmpeg behavior with React, CSS (opacity, masks, transforms), and SVG filters (e.g. color EQ).
+4. **Render**: The same document is translated into a single ffmpeg argv. You can run it with ffmpeg.wasm in the browser, native ffmpeg via the Vite host, or copy the command and run it yourself.
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
+Because the live preview aims to mirror the final ffmpeg output with web APIs in realtime instead of running the real filter graph, **preview and export are close but not 1:1**, especially regarding colors and video filters.
+
+## Composition JSON
+
+A short example of the timeline definition:
+
+```json
+{
+  "version": 1,
+  "width": 1920,
+  "height": 1080,
+  "duration": 8,
+  "layers": [
+    {
+      "id": "v1",
+      "name": "V1",
+      "kind": "video",
+      "zIndex": 0,
+      "clips": [
+        {
+          "id": "clip-a",
+          "type": "video",
+          "path": "media/intro.mp4",
+          "label": "intro",
+          "start": 0,
+          "end": 4,
+          "in": 0,
+          "out": 4,
+          "fadeOut": 0.5,
+          "transitionOut": {
+            "type": "crossfade",
+            "duration": 0.5,
+            "toClipId": "clip-b"
+          }
+        },
+        {
+          "id": "clip-b",
+          "type": "video",
+          "path": "media/main.mp4",
+          "label": "main",
+          "start": 3.5,
+          "end": 8,
+          "in": 0,
+          "out": 4.5
+        }
+      ]
     },
-  },
-])
+    {
+      "id": "a1",
+      "name": "A1",
+      "kind": "audio",
+      "zIndex": 0,
+      "clips": [
+        {
+          "id": "clip-music",
+          "type": "audio",
+          "path": "media/bed.mp3",
+          "label": "bed",
+          "start": 0,
+          "end": 8,
+          "in": 0,
+          "out": 8,
+          "volume": 0.6
+        }
+      ]
+    }
+  ]
+}
+```
+
+Clips use timeline `start`/`end` and source `in`/`out` in seconds. Optional fields cover layout, fades, volume, masks, EQ, and transitions.
+
+## Demo Assets Attributions
+
+Big Buck Bunny (`big_buck_bunny_30s.mp4`):
 
 ```
+(c) copyright 2008, Blender Foundation / www.bigbuckbunny.org
+Licensed under Creative Commons Attribution 3.0
+https://creativecommons.org/licenses/by/3.0/
+```
+
+Carefree by Kevin MacLeod (`carefree_1min.mp3`):
+
+```
+Carefree
+Kevin MacLeod (incompetech.com)
+Licensed under Creative Commons: By Attribution 4.0 License
+http://creativecommons.org/licenses/by/4.0/
+```
+
