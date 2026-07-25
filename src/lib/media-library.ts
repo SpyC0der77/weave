@@ -105,11 +105,16 @@ export function parseSpriteVtt(
   const tileWidth = cues[0].w
   const tileHeight = cues[0].h
   if (!(tileWidth > 0 && tileHeight > 0)) return null
+  let columns = 1
+  for (const cue of cues) {
+    columns = Math.max(columns, Math.floor(cue.x / tileWidth) + 1)
+  }
   return {
     url: spriteUrl,
     tileWidth,
     tileHeight,
     frameCount: cues.length,
+    columns,
     interval: 1,
   }
 }

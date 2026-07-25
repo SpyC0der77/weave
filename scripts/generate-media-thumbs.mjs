@@ -8,7 +8,8 @@
  *   media/_thumbs/<filename>/sprite.vtt    (video only)
  *
  * Sprites: one still per second, tiles ~160×90 (aspect-fit + pad).
- * If tileWidth × frameCount would exceed 16384px, the sprite is skipped.
+ * Frames fill left→right, wrapping to a new row before width exceeds
+ * 16,383px. If the sheet would exceed 16,383×16,383px, the sprite is skipped.
  *
  * Usage:
  *   node scripts/generate-media-thumbs.mjs
@@ -37,8 +38,11 @@ const THUMB_WIDTH = 480
 /** Sprite tile target box (16:9). Actual tiles fit inside, then pad. */
 const SPRITE_BOX_W = 160
 const SPRITE_BOX_H = 90
-/** Browser / canvas-friendly max image width. */
-const MAX_SPRITE_WIDTH = 16384
+/**
+ * Browser / canvas-friendly max image edge. Cap at 16383 (not 16384) —
+ * some decoders reject a full 16384px side.
+ */
+const MAX_SPRITE_DIM = 16383
 
 function printHelp() {
   console.log(`Usage:
@@ -54,7 +58,7 @@ Options:
 
 Output:
   <out>/<filename>/thumb.webp
-  <out>/<filename>/sprite.webp   (videos; skipped if sheet wider than ${MAX_SPRITE_WIDTH}px)
+  <out>/<filename>/sprite.webp   (videos; skipped if sheet > ${MAX_SPRITE_DIM}×${MAX_SPRITE_DIM}px)
   <out>/<filename>/sprite.vtt
 `)
 }
@@ -166,6 +170,28 @@ function spriteTileSize(srcW, srcH) {
   return { tileW: evenDim(tw), tileH: evenDim(th) }
 }
 
+/**
+ * Pack frames into a grid that never exceeds MAX_SPRITE_DIM on either edge.
+ * @returns {{ cols: number, rows: number, sheetW: number, sheetH: number } | null}
+ */
+function spriteGridLayout(frameCount, tileW, tileH) {
+  if (!(tileW > 0) || !(tileH > 0) || !(frameCount > 0)) return null
+  const maxCols = Math.floor(MAX_SPRITE_DIM / tileW)
+  const maxRows = Math.floor(MAX_SPRITE_DIM / tileH)
+  if (maxCols < 1 || maxRows < 1) return null
+
+  const cols = Math.min(frameCount, maxCols)
+  const rows = Math.ceil(frameCount / cols)
+  if (rows > maxRows) return null
+
+  return {
+    cols,
+    rows,
+    sheetW: cols * tileW,
+    sheetH: rows * tileH,
+  }
+}
+
 function probeVideo(src) {
   const r = run("ffprobe", [
     "-v",
@@ -200,14 +226,17 @@ function formatVttTimestamp(seconds) {
   return `${pad(h)}:${pad(m)}:${pad(whole)}.${pad(ms, 3)}`
 }
 
-function writeSpriteVtt(dest, frameCount, tileW, tileH) {
+function writeSpriteVtt(dest, frameCount, tileW, tileH, cols) {
   const lines = ["WEBVTT", ""]
   for (let i = 0; i < frameCount; i++) {
     const start = formatVttTimestamp(i)
     const end = formatVttTimestamp(i + 1)
-    const x = i * tileW
+    const col = i % cols
+    const row = Math.floor(i / cols)
+    const x = col * tileW
+    const y = row * tileH
     lines.push(`${start} --> ${end}`)
-    lines.push(`sprite.webp#xywh=${x},0,${tileW},${tileH}`)
+    lines.push(`sprite.webp#xywh=${x},${y},${tileW},${tileH}`)
     lines.push("")
   }
   writeFileSync(dest, lines.join("\n"), "utf8")
@@ -276,26 +305,31 @@ function generateImageThumb(src, dest, width) {
 }
 
 /**
- * @returns {"ok"|"skip-wide"|"error"} 
+ * @returns {{ status: "ok", cols: number, rows: number, sheetW: number, sheetH: number } | { status: "skip-wide" }}
  */
 function generateVideoSprite(src, spriteDest, vttDest, meta) {
   const { tileW, tileH } = spriteTileSize(meta.width, meta.height)
   const frameCount = Math.max(1, Math.ceil(meta.duration))
-  const sheetW = tileW * frameCount
+  const layout = spriteGridLayout(frameCount, tileW, tileH)
 
-  if (sheetW > MAX_SPRITE_WIDTH) {
+  if (!layout) {
+    const maxCols = Math.max(0, Math.floor(MAX_SPRITE_DIM / tileW))
+    const maxRows = Math.max(0, Math.floor(MAX_SPRITE_DIM / tileH))
+    const maxFrames = maxCols * maxRows
     console.log(
-      `skip-sprite  (would be ${sheetW}px wide > ${MAX_SPRITE_WIDTH}; ${frameCount}×${tileW})`
+      `skip-sprite  (would exceed ${MAX_SPRITE_DIM}×${MAX_SPRITE_DIM}; ${frameCount} frames @ ${tileW}×${tileH}, max ${maxFrames})`
     )
-    return "skip-wide"
+    return { status: "skip-wide" }
   }
 
-  // 1 fps → one still per second; pad to uniform cells; single-row tile sheet.
+  const { cols, rows, sheetW, sheetH } = layout
+
+  // 1 fps → one still per second; pad to uniform cells; multi-row tile sheet.
   const vf = [
     `fps=1`,
     `scale=${tileW}:${tileH}:force_original_aspect_ratio=decrease:flags=lanczos`,
     `pad=${tileW}:${tileH}:(ow-iw)/2:(oh-ih)/2`,
-    `tile=${frameCount}x1`,
+    `tile=${cols}x${rows}`,
   ].join(",")
 
   runFfmpeg([
@@ -315,8 +349,8 @@ function generateVideoSprite(src, spriteDest, vttDest, meta) {
     "75",
     spriteDest,
   ])
-  writeSpriteVtt(vttDest, frameCount, tileW, tileH)
-  return "ok"
+  writeSpriteVtt(vttDest, frameCount, tileW, tileH, cols)
+  return { status: "ok", cols, rows, sheetW, sheetH }
 }
 
 function main() {
@@ -380,9 +414,13 @@ function main() {
             vttDest,
             meta
           )
-          if (result === "ok") {
+          if (result.status === "ok") {
+            const grid =
+              result.rows > 1
+                ? `, ${result.cols}×${result.rows} @ ${result.sheetW}×${result.sheetH}`
+                : ""
             console.log(
-              `ok-sprite    ${file.name} (${Math.ceil(meta.duration)} frames)`
+              `ok-sprite    ${file.name} (${Math.ceil(meta.duration)} frames${grid})`
             )
             spritesMade++
           }

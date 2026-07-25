@@ -70,7 +70,10 @@ export function ClipFilmstrip({
         ? sprite.tileWidth / sprite.tileHeight
         : 16 / 9
     const { count, cellWidth } = cellPlan(clipWidthPx, clipHeight, aspect)
-    const sheetDisplayWidth = sprite.frameCount * cellWidth
+    const columns = Math.max(1, sprite.columns || sprite.frameCount)
+    const rows = Math.max(1, Math.ceil(sprite.frameCount / columns))
+    const sheetDisplayWidth = columns * cellWidth
+    const sheetDisplayHeight = rows * clipHeight
 
     const cells = []
     for (let i = 0; i < count; i++) {
@@ -81,6 +84,8 @@ export function ClipFilmstrip({
         mediaIn,
         sprite
       )
+      const col = frame % columns
+      const row = Math.floor(frame / columns)
       cells.push(
         <div
           key={i}
@@ -89,8 +94,8 @@ export function ClipFilmstrip({
             width: cellWidth,
             backgroundImage: `url(${sprite.url})`,
             backgroundRepeat: "no-repeat",
-            backgroundSize: `${sheetDisplayWidth}px 100%`,
-            backgroundPosition: `-${frame * cellWidth}px 0`,
+            backgroundSize: `${sheetDisplayWidth}px ${sheetDisplayHeight}px`,
+            backgroundPosition: `-${col * cellWidth}px -${row * clipHeight}px`,
           }}
           aria-hidden
         />

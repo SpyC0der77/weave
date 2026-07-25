@@ -31,7 +31,7 @@ export type MediaSpriteSheet = {
   tileWidth: number
   tileHeight: number
   frameCount: number
-  /** Seconds covered by each tile (always 1 from the generator). */
+  columns: number
   interval: number
 }
 
