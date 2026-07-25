@@ -38,40 +38,101 @@ export function canRemoveTrack(
   return countTracksByType(tracks, track.type) > 1
 }
 
+/**
+ * Normalize video/audio labels to V1…Vn / A1…An (and matching ids).
+ * Returns a map of previous id → new id for any that changed.
+ */
+export function renumberTracks(tracks: TimelineTrack[]): {
+  tracks: TimelineTrack[]
+  idMap: Map<string, string>
+} {
+  const videos = tracks.filter((track) => track.type === "video")
+  const audios = tracks.filter((track) => track.type === "audio")
+  const idMap = new Map<string, string>()
+
+  const nextVideos: TimelineTrack[] = videos.map((track, index) => {
+    const id = `v${index + 1}`
+    const name = `V${index + 1}`
+    if (track.id !== id) idMap.set(track.id, id)
+    return { id, name, type: "video" }
+  })
+
+  const nextAudios: TimelineTrack[] = audios.map((track, index) => {
+    const id = `a${index + 1}`
+    const name = `A${index + 1}`
+    if (track.id !== id) idMap.set(track.id, id)
+    return { id, name, type: "audio" }
+  })
+
+  return { tracks: [...nextVideos, ...nextAudios], idMap }
+}
+
+export function remapClipTrackIds(
+  clips: TimelineClip[],
+  idMap: Map<string, string>
+): TimelineClip[] {
+  if (idMap.size === 0) return clips
+  let changed = false
+  const next = clips.map((clip) => {
+    const trackId = idMap.get(clip.trackId)
+    if (!trackId) return clip
+    changed = true
+    return { ...clip, trackId }
+  })
+  return changed ? next : clips
+}
+
 export function removeTrack(
   tracks: TimelineTrack[],
   trackId: string
-): TimelineTrack[] {
-  if (!canRemoveTrack(tracks, trackId)) return tracks
-  return tracks.filter((track) => track.id !== trackId)
+): { tracks: TimelineTrack[]; idMap: Map<string, string> } {
+  if (!canRemoveTrack(tracks, trackId)) {
+    return { tracks, idMap: new Map() }
+  }
+  return renumberTracks(tracks.filter((track) => track.id !== trackId))
 }
 
-/** Append the next video track (V2, V3, …) after existing video tracks. */
+/** Append the next video track after existing video tracks, then renumber. */
 export function appendVideoTrack(tracks: TimelineTrack[]): TimelineTrack[] {
   if (!canAddVideoTrack(tracks)) return tracks
-  const n = countTracksByType(tracks, "video") + 1
-  const next: TimelineTrack = { id: `v${n}`, name: `V${n}`, type: "video" }
   const videoCount = countTracksByType(tracks, "video")
   const result = [...tracks]
-  result.splice(videoCount, 0, next)
-  return result
+  result.splice(videoCount, 0, {
+    id: `v${videoCount + 1}`,
+    name: `V${videoCount + 1}`,
+    type: "video",
+  })
+  return renumberTracks(result).tracks
 }
 
-/** Append the next audio track (A2, A3, …) at the end. */
+/** Append the next audio track at the end, then renumber. */
 export function appendAudioTrack(tracks: TimelineTrack[]): TimelineTrack[] {
   if (!canAddAudioTrack(tracks)) return tracks
-  const n = countTracksByType(tracks, "audio") + 1
-  const next: TimelineTrack = { id: `a${n}`, name: `A${n}`, type: "audio" }
-  return [...tracks, next]
+  const audioCount = countTracksByType(tracks, "audio")
+  const result = [
+    ...tracks,
+    {
+      id: `a${audioCount + 1}`,
+      name: `A${audioCount + 1}`,
+      type: "audio" as const,
+    },
+  ]
+  return renumberTracks(result).tracks
 }
 
 /**
  * Build editor tracks from a composition's layers (capped). Ensures at least
- * one video and one audio track when layers are missing.
+ * one video and one audio track when layers are missing. Track ids are always
+ * sequential (v1… / a1…).
  */
 export function tracksFromCompositionLayers(
-  layers: Array<{ id: string; name: string; kind: "video" | "audio"; zIndex: number }>
-): TimelineTrack[] {
+  layers: Array<{
+    id: string
+    name: string
+    kind: "video" | "audio"
+    zIndex: number
+  }>
+): { tracks: TimelineTrack[]; layerIdMap: Map<string, string> } {
   const videoLayers = layers
     .filter((layer) => layer.kind === "video")
     .sort((a, b) => b.zIndex - a.zIndex)
@@ -81,25 +142,27 @@ export function tracksFromCompositionLayers(
     .sort((a, b) => b.zIndex - a.zIndex)
     .slice(0, MAX_AUDIO_TRACKS)
 
+  const layerIdMap = new Map<string, string>()
+
   const videoTracks: TimelineTrack[] =
     videoLayers.length > 0
-      ? videoLayers.map((layer, index) => ({
-          id: layer.id,
-          name: layer.name || `V${index + 1}`,
-          type: "video" as const,
-        }))
+      ? videoLayers.map((layer, index) => {
+          const id = `v${index + 1}`
+          layerIdMap.set(layer.id, id)
+          return { id, name: `V${index + 1}`, type: "video" as const }
+        })
       : [{ id: "v1", name: "V1", type: "video" }]
 
   const audioTracks: TimelineTrack[] =
     audioLayers.length > 0
-      ? audioLayers.map((layer, index) => ({
-          id: layer.id,
-          name: layer.name || `A${index + 1}`,
-          type: "audio" as const,
-        }))
+      ? audioLayers.map((layer, index) => {
+          const id = `a${index + 1}`
+          layerIdMap.set(layer.id, id)
+          return { id, name: `A${index + 1}`, type: "audio" as const }
+        })
       : [{ id: "a1", name: "A1", type: "audio" }]
 
-  return [...videoTracks, ...audioTracks]
+  return { tracks: [...videoTracks, ...audioTracks], layerIdMap }
 }
 
 export const MIN_TIMELINE_DURATION = 20

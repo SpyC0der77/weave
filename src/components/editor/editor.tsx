@@ -53,6 +53,7 @@ import {
   createDefaultTracks,
   defaultTrackIdFor,
   removeTrack,
+  remapClipTrackIds,
   tracksFromCompositionLayers,
 } from "./mock-data"
 import { maskFromType, type MaskType } from "./masks"
@@ -415,13 +416,15 @@ export function Editor() {
           .map((clip) => clip.id)
       )
 
-      setTracks((prev) => removeTrack(prev, trackId))
+      const { tracks: nextTracks, idMap } = removeTrack(tracks, trackId)
+      setTracks(nextTracks)
       setClips((prev) => {
         let next = prev
         for (const id of removedClipIds) {
           next = clearTransitionsInvolving(next, id)
         }
-        return next.filter((clip) => clip.trackId !== trackId)
+        next = next.filter((clip) => clip.trackId !== trackId)
+        return remapClipTrackIds(next, idMap)
       })
       if (removedClipIds.size > 0) {
         setSelectedClipIds((current) =>
@@ -1103,9 +1106,17 @@ export function Editor() {
       const toastId = toast.loading(`Importing ${file.name}…`)
       try {
         const document = await readCompositionFile(file)
-        const nextTracks = tracksFromCompositionLayers(document.layers)
+        const { tracks: nextTracks, layerIdMap } =
+          tracksFromCompositionLayers(document.layers)
+        const remappedDocument = {
+          ...document,
+          layers: document.layers.map((layer) => ({
+            ...layer,
+            id: layerIdMap.get(layer.id) ?? layer.id,
+          })),
+        }
         const imported = timelineFromComposition(
-          document,
+          remappedDocument,
           mediaItems,
           nextTracks
         )
