@@ -1,11 +1,18 @@
-import { useRef, useState } from "react"
-import { Film, Image, Loader2, Music2, Upload } from "lucide-react"
+import { useState } from "react"
+import { Film, Image, Loader2, Music2, Trash2, Upload } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { setMediaDragData, mediaThumbUrl } from "@/lib/media-library"
+import { pickMediaFiles } from "@/lib/pick-media-files"
 import { cn } from "@/lib/utils"
 
 import { TransitionThumb } from "./transition-thumb"
@@ -23,6 +30,7 @@ type MediaPanelProps = {
   selectedId: string | null
   onSelect: (id: string) => void
   onUploadFiles?: (files: File[]) => void
+  onDeleteMedia?: (item: MediaItem) => void
 }
 
 const TYPE_FILTERS: Array<{ value: "all" | MediaType; label: string }> = [
@@ -74,6 +82,7 @@ function MediaLibrary({
   loading,
   selectedId,
   onSelect,
+  onDeleteMedia,
 }: MediaPanelProps) {
   return (
     <Tabs defaultValue="all" className="flex min-h-0 flex-1 flex-col gap-0">
@@ -111,24 +120,39 @@ function MediaLibrary({
               ) : (
                 <div className="grid grid-cols-2 gap-2 p-3">
                   {filtered.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      draggable
-                      onDragStart={(e) => setMediaDragData(e, item.id)}
-                      onClick={() => onSelect(item.id)}
-                      className={cn(
-                        "rounded-lg border p-1.5 text-left transition-colors outline-none",
-                        selectedId === item.id
-                          ? "border-sidebar-ring bg-sidebar-accent"
-                          : "border-transparent hover:bg-sidebar-accent/60"
-                      )}
-                    >
-                      <MediaThumb item={item} />
-                      <div className="mt-1.5 truncate px-0.5 text-[0.625rem] font-medium">
-                        {item.name}
-                      </div>
-                    </button>
+                    <ContextMenu key={item.id}>
+                      <ContextMenuTrigger
+                        render={
+                          <button
+                            type="button"
+                            draggable
+                            onDragStart={(e) => setMediaDragData(e, item.id)}
+                            onClick={() => onSelect(item.id)}
+                            className={cn(
+                              "w-full rounded-lg border p-1.5 text-left transition-colors outline-none",
+                              selectedId === item.id
+                                ? "border-sidebar-ring bg-sidebar-accent"
+                                : "border-transparent hover:bg-sidebar-accent/60"
+                            )}
+                          />
+                        }
+                      >
+                        <MediaThumb item={item} />
+                        <div className="mt-1.5 truncate px-0.5 text-[0.625rem] font-medium">
+                          {item.name}
+                        </div>
+                      </ContextMenuTrigger>
+                      <ContextMenuContent>
+                        <ContextMenuItem
+                          variant="destructive"
+                          disabled={!onDeleteMedia}
+                          onClick={() => onDeleteMedia?.(item)}
+                        >
+                          <Trash2 />
+                          Delete
+                        </ContextMenuItem>
+                      </ContextMenuContent>
+                    </ContextMenu>
                   ))}
                 </div>
               )}
@@ -179,9 +203,8 @@ export function MediaPanel({
   selectedId,
   onSelect,
   onUploadFiles,
+  onDeleteMedia,
 }: MediaPanelProps) {
-  const fileInputRef = useRef<HTMLInputElement>(null)
-
   return (
     <aside className="flex h-full min-h-0 flex-col bg-sidebar text-sidebar-foreground">
       <Tabs defaultValue="media" className="flex min-h-0 flex-1 flex-col gap-0">
@@ -194,26 +217,22 @@ export function MediaPanel({
               Transitions
             </TabsTrigger>
           </TabsList>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="video/*,audio/*,image/*,.mp4,.webm,.mov,.mp3,.wav,.ogg,.png,.jpg,.jpeg,.webp,.gif"
-            multiple
-            className="sr-only"
-            onChange={(event) => {
-              const list = event.target.files
-              event.target.value = ""
-              if (!list?.length || !onUploadFiles) return
-              onUploadFiles(Array.from(list))
-            }}
-          />
           <Button
             variant="ghost"
             size="sm"
             className="h-7 gap-1.5 px-2 text-xs"
             aria-label="Import media"
             disabled={uploading || !onUploadFiles}
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => {
+              if (!onUploadFiles) return
+              void pickMediaFiles()
+                .then((files) => {
+                  if (files?.length) onUploadFiles(files)
+                })
+                .catch((err) => {
+                  console.error("[weave] Media picker failed:", err)
+                })
+            }}
           >
             {uploading ? (
               <Loader2 className="size-3.5 animate-spin" />
@@ -233,6 +252,7 @@ export function MediaPanel({
             loading={loading}
             selectedId={selectedId}
             onSelect={onSelect}
+            onDeleteMedia={onDeleteMedia}
           />
         </TabsContent>
 

@@ -14,11 +14,19 @@ export default defineConfig({
       '@': path.resolve(__dirname, './src'),
     },
   },
-  // Media + thumbs writes during upload would HMR-reload the editor and abort
-  // the in-flight request. Uploaded files are merged via /api/media instead.
+  // Browser OPFS is the media source of truth; defaults are seeded from
+  // public/media/. Ignore media/output writes so large assets don't thrash HMR.
+  // COOP/COEP enable ffmpeg.wasm (SharedArrayBuffer).
   server: {
-    watch: {
-      ignored: ['**/media/**'],
+    headers: {
+      'Cross-Origin-Opener-Policy': 'same-origin',
+      'Cross-Origin-Embedder-Policy': 'require-corp',
     },
+    watch: {
+      ignored: ['**/media/**', '**/public/media/**', '**/output/**'],
+    },
+  },
+  optimizeDeps: {
+    exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util'],
   },
 })

@@ -5,84 +5,56 @@ import type {
   MediaSpriteSheet,
   MediaType,
 } from "@/components/editor/types"
+import {
+  clearAllStoredMedia,
+  getMediaObjectUrl,
+  getSpriteObjectUrl,
+  getThumbObjectUrl,
+  isMediaStoreSupported,
+  listStoredMedia,
+  putStoredMediaMeta,
+  readSpriteVtt,
+  writeMediaBlob,
+  writeSpriteAssets,
+  writeThumbBlob,
+} from "@/lib/media-store"
 
 const MEDIA_DRAG_MIME = "application/x-weave-media"
 
-const mediaModules = import.meta.glob(
-  "../../media/**/*.{mp4,webm,mov,MP4,mp3,wav,ogg,png,jpg,jpeg,webp,gif,PNG,JPG,JPEG,WEBP}",
-  {
-    eager: true,
-    query: "?url",
-    import: "default",
-  }
-) as Record<string, string>
+/**
+ * Default demo media served from Vite `public/media/` (URL `/media/…`).
+ * Composition paths stay `media/<file>` for compatibility with the renderer.
+ */
+const DEFAULT_PUBLIC_MEDIA: ReadonlyArray<{
+  name: string
+  type: MediaType
+}> = [
+  { name: "alexguz-funk-amp-breakbeat-541097.mp3", type: "audio" },
+  { name: "black_1920x1080.png", type: "image" },
+  { name: "butterfly.mp4", type: "video" },
+  { name: "sample__1080__libx264__aac__30s__video.mp4", type: "video" },
+  { name: "smiley.png", type: "image" },
+]
 
-/** Pre-generated posters: media/_thumbs/<filename>/thumb.webp */
-const thumbModules = import.meta.glob("../../media/_thumbs/**/thumb.webp", {
-  eager: true,
-  query: "?url",
-  import: "default",
-}) as Record<string, string>
-
-const spriteImageModules = import.meta.glob(
-  "../../media/_thumbs/**/sprite.webp",
-  {
-    eager: true,
-    query: "?url",
-    import: "default",
-  }
-) as Record<string, string>
-
-const spriteVttModules = import.meta.glob("../../media/_thumbs/**/sprite.vtt", {
-  eager: true,
-  query: "?raw",
-  import: "default",
-}) as Record<string, string>
-
-function extensionOf(path: string): string {
-  const base = path.split(/[/\\]/).pop() ?? path
-  const dot = base.lastIndexOf(".")
-  return dot >= 0 ? base.slice(dot + 1).toLowerCase() : ""
-}
-
-function fileNameOf(path: string): string {
-  return path.split(/[/\\]/).pop() ?? path
-}
-
-/** Convert a Vite glob key like "../../media/1.mp4" → "media/1.mp4". */
-export function toRelativeMediaPath(globPath: string): string {
-  const normalized = globPath.replace(/\\/g, "/")
-  const match = normalized.match(/media\/.+$/)
-  return match?.[0] ?? `media/${fileNameOf(normalized)}`
+/** Public URL for a composition media path (`media/foo.mp4` → `/media/foo.mp4`). */
+export function publicMediaUrl(path: string): string {
+  const normalized = path.replace(/\\/g, "/").replace(/^\/+/, "")
+  return `/${normalized}`
 }
 
 /**
- * Optimistic thumb URL for a media file basename (e.g. "clip.mp4").
- * Matches scripts/generate-media-thumbs.mjs output layout.
+ * Optional poster URL under public (`/media/_thumbs/<filename>/thumb.webp`).
  */
-export function mediaThumbUrl(fileName: string): string | undefined {
-  const needle = `/_thumbs/${fileName}/thumb.webp`
-  for (const [globPath, url] of Object.entries(thumbModules)) {
-    const normalized = globPath.replace(/\\/g, "/")
-    if (normalized.includes(needle)) return url
-  }
-  return undefined
+export function mediaThumbUrl(fileName: string): string {
+  return `/media/_thumbs/${fileName}/thumb.webp`
 }
 
-function mediaSpriteUrl(fileName: string): string | undefined {
-  const needle = `/_thumbs/${fileName}/sprite.webp`
-  for (const [globPath, url] of Object.entries(spriteImageModules)) {
-    if (globPath.replace(/\\/g, "/").includes(needle)) return url
-  }
-  return undefined
+function mediaSpriteUrl(fileName: string): string {
+  return `/media/_thumbs/${fileName}/sprite.webp`
 }
 
-function mediaSpriteVtt(fileName: string): string | undefined {
-  const needle = `/_thumbs/${fileName}/sprite.vtt`
-  for (const [globPath, raw] of Object.entries(spriteVttModules)) {
-    if (globPath.replace(/\\/g, "/").includes(needle)) return raw
-  }
-  return undefined
+function mediaSpriteVttUrl(fileName: string): string {
+  return `/media/_thumbs/${fileName}/sprite.vtt`
 }
 
 /** Parse WebVTT sprite cues (`…#xywh=x,y,w,h`) into a sheet descriptor. */
@@ -117,25 +89,6 @@ export function parseSpriteVtt(
     columns,
     interval: 1,
   }
-}
-
-/**
- * Resolve filmstrip sprite for a media basename, if generated.
- */
-export function mediaSpriteSheet(
-  fileName: string
-): MediaSpriteSheet | undefined {
-  const url = mediaSpriteUrl(fileName)
-  const vtt = mediaSpriteVtt(fileName)
-  if (!url || !vtt) return undefined
-  return parseSpriteVtt(vtt, url) ?? undefined
-}
-
-function mediaTypeFromExt(ext: string): MediaType | null {
-  if (["mp4", "webm", "mov"].includes(ext)) return "video"
-  if (["mp3", "wav", "ogg"].includes(ext)) return "audio"
-  if (["png", "jpg", "jpeg", "webp", "gif"].includes(ext)) return "image"
-  return null
 }
 
 function probeVideoMeta(
@@ -194,83 +147,192 @@ function probeImageSize(
   })
 }
 
-export function listBundledMediaSources(): Array<{
+export type DefaultMediaSource = {
   id: string
   name: string
   type: MediaType
   path: string
   src: string
-  thumbnail?: string
-  sprite?: MediaSpriteSheet
-}> {
-  return Object.entries(mediaModules)
-    .map(([globPath, src]) => {
-      const normalized = globPath.replace(/\\/g, "/")
-      // Skip generated thumbs so they aren't imported as library images.
-      if (normalized.includes("/media/_thumbs/")) return null
-      const name = fileNameOf(globPath)
-      const type = mediaTypeFromExt(extensionOf(name))
-      if (!type) return null
-      return {
-        id: globPath,
-        name,
-        type,
-        path: toRelativeMediaPath(globPath),
-        src,
-        thumbnail: mediaThumbUrl(name),
-        sprite: type === "video" ? mediaSpriteSheet(name) : undefined,
+  thumbnail: string
+  spriteUrl?: string
+  spriteVttUrl?: string
+}
+
+/** Default demo assets from `public/media/` (not bundled via import.meta.glob). */
+export function listDefaultMediaSources(): DefaultMediaSource[] {
+  return DEFAULT_PUBLIC_MEDIA.map(({ name, type }) => {
+    const path = `media/${name}`
+    return {
+      id: `public:${path}`,
+      name,
+      type,
+      path,
+      src: publicMediaUrl(path),
+      thumbnail: mediaThumbUrl(name),
+      ...(type === "video"
+        ? {
+            spriteUrl: mediaSpriteUrl(name),
+            spriteVttUrl: mediaSpriteVttUrl(name),
+          }
+        : {}),
+    }
+  }).sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** Build a MediaItem from OPFS/IDB catalog + object URLs. */
+export async function mediaItemFromStored(meta: {
+  path: string
+  name: string
+  type: MediaType
+  duration: number
+  width?: number
+  height?: number
+  hasThumbnail: boolean
+  hasSprite: boolean
+}): Promise<MediaItem | null> {
+  const src = await getMediaObjectUrl(meta.path)
+  if (!src) return null
+
+  let thumbnail: string | undefined
+  if (meta.hasThumbnail) {
+    thumbnail = (await getThumbObjectUrl(meta.path)) ?? undefined
+  }
+
+  let sprite: MediaSpriteSheet | undefined
+  if (meta.hasSprite) {
+    const spriteUrl = await getSpriteObjectUrl(meta.path)
+    const vtt = await readSpriteVtt(meta.path)
+    if (spriteUrl && vtt) {
+      sprite = parseSpriteVtt(vtt, spriteUrl) ?? undefined
+    }
+  }
+
+  return {
+    id: `store:${meta.path}`,
+    name: meta.name,
+    type: meta.type,
+    path: meta.path,
+    src,
+    duration: meta.duration,
+    width: meta.width,
+    height: meta.height,
+    ...(thumbnail ? { thumbnail } : {}),
+    ...(sprite ? { sprite } : {}),
+  }
+}
+
+/** Copy `public/media` defaults into the persistent store when missing. */
+async function seedDefaultMediaIntoStore(): Promise<void> {
+  if (!isMediaStoreSupported()) return
+
+  const existing = new Set((await listStoredMedia()).map((m) => m.path))
+  const sources = listDefaultMediaSources()
+
+  for (const source of sources) {
+    if (existing.has(source.path)) continue
+
+    try {
+      const res = await fetch(source.src)
+      if (!res.ok) continue
+      const blob = await res.blob()
+      await writeMediaBlob(source.path, blob)
+
+      let duration = 5
+      let width: number | undefined
+      let height: number | undefined
+      const objectUrl = URL.createObjectURL(blob)
+      try {
+        if (source.type === "video") {
+          const meta = await probeVideoMeta(objectUrl)
+          duration = meta.duration
+          width = meta.width
+          height = meta.height
+        } else if (source.type === "audio") {
+          duration = await probeAudioDuration(objectUrl)
+        } else {
+          const size = await probeImageSize(objectUrl)
+          width = size.width
+          height = size.height
+        }
+      } finally {
+        URL.revokeObjectURL(objectUrl)
       }
-    })
-    .filter((item): item is NonNullable<typeof item> => item !== null)
+
+      let hasThumbnail = false
+      let hasSprite = false
+
+      try {
+        const thumbRes = await fetch(source.thumbnail)
+        if (thumbRes.ok) {
+          await writeThumbBlob(source.path, await thumbRes.blob())
+          hasThumbnail = true
+        }
+      } catch {
+        // optional
+      }
+
+      if (source.type === "video" && source.spriteUrl && source.spriteVttUrl) {
+        try {
+          const [spriteRes, vttRes] = await Promise.all([
+            fetch(source.spriteUrl),
+            fetch(source.spriteVttUrl),
+          ])
+          if (spriteRes.ok && vttRes.ok) {
+            await writeSpriteAssets(
+              source.path,
+              await spriteRes.blob(),
+              await vttRes.text()
+            )
+            hasSprite = true
+          }
+        } catch {
+          // optional
+        }
+      }
+
+      await putStoredMediaMeta({
+        path: source.path,
+        name: source.name,
+        type: source.type,
+        mimeType: blob.type || "application/octet-stream",
+        duration,
+        width,
+        height,
+        size: blob.size,
+        createdAt: Date.now(),
+        hasThumbnail,
+        hasSprite,
+        hasAudio: source.type === "video" || source.type === "audio",
+      })
+    } catch (err) {
+      console.warn(`[weave] Failed to seed ${source.path}`, err)
+    }
+  }
+}
+
+/**
+ * Load the media library from browser persistent storage.
+ * Default assets are seeded from `public/media/` on first load.
+ */
+export async function loadMediaLibrary(): Promise<MediaItem[]> {
+  if (!isMediaStoreSupported()) {
+    throw new Error(
+      "This browser does not support OPFS media storage (navigator.storage.getDirectory)."
+    )
+  }
+
+  await seedDefaultMediaIntoStore()
+  const rows = await listStoredMedia()
+  const items = await Promise.all(rows.map((row) => mediaItemFromStored(row)))
+  return items
+    .filter((item): item is MediaItem => item !== null)
     .sort((a, b) => a.name.localeCompare(b.name))
 }
 
-export async function loadMediaLibrary(): Promise<MediaItem[]> {
-  const sources = listBundledMediaSources()
-
-  return Promise.all(
-    sources.map(async (source) => {
-      if (source.type === "video") {
-        const meta = await probeVideoMeta(source.src)
-        return {
-          id: source.id,
-          name: source.name,
-          type: source.type,
-          path: source.path,
-          src: source.src,
-          duration: meta.duration,
-          width: meta.width,
-          height: meta.height,
-          ...(source.thumbnail ? { thumbnail: source.thumbnail } : {}),
-          ...(source.sprite ? { sprite: source.sprite } : {}),
-        } satisfies MediaItem
-      }
-
-      if (source.type === "audio") {
-        return {
-          id: source.id,
-          name: source.name,
-          type: source.type,
-          path: source.path,
-          src: source.src,
-          duration: await probeAudioDuration(source.src),
-        } satisfies MediaItem
-      }
-
-      const size = await probeImageSize(source.src)
-      return {
-        id: source.id,
-        name: source.name,
-        type: source.type,
-        path: source.path,
-        src: source.src,
-        duration: 5,
-        width: size.width,
-        height: size.height,
-        ...(source.thumbnail ? { thumbnail: source.thumbnail } : {}),
-      } satisfies MediaItem
-    })
-  )
+/** Clear all stored media, then re-seed defaults from `public/media/`. */
+export async function resetMediaLibrary(): Promise<MediaItem[]> {
+  await clearAllStoredMedia()
+  return loadMediaLibrary()
 }
 
 /** Map relative composition paths → browser URLs for the preview. */
@@ -279,72 +341,6 @@ export function createMediaSrcResolver(
 ): (path: string) => string {
   const byPath = new Map(items.map((item) => [item.path, item.src]))
   return (path) => byPath.get(path) ?? path
-}
-
-/**
- * Build a library item for a file just uploaded via `/api/media/upload`
- * (served from disk, not the Vite glob).
- */
-export async function loadUploadedMediaItem(upload: {
-  name: string
-  path: string
-  type: MediaType
-  src: string
-  thumbnail?: string
-}): Promise<MediaItem> {
-  const id = `upload:${upload.path}`
-
-  if (upload.type === "video") {
-    const meta = await probeVideoMeta(upload.src)
-    let sprite: MediaSpriteSheet | undefined
-    try {
-      const vttUrl = `/api/media/thumb/${encodeURIComponent(upload.name)}/sprite.vtt`
-      const spriteUrl = `/api/media/thumb/${encodeURIComponent(upload.name)}/sprite.webp`
-      const vttRes = await fetch(vttUrl)
-      if (vttRes.ok) {
-        const vtt = await vttRes.text()
-        sprite = parseSpriteVtt(vtt, spriteUrl) ?? undefined
-      }
-    } catch {
-      // Sprite is optional (long videos may skip it).
-    }
-    return {
-      id,
-      name: upload.name,
-      type: upload.type,
-      path: upload.path,
-      src: upload.src,
-      duration: meta.duration,
-      width: meta.width,
-      height: meta.height,
-      ...(upload.thumbnail ? { thumbnail: upload.thumbnail } : {}),
-      ...(sprite ? { sprite } : {}),
-    }
-  }
-
-  if (upload.type === "audio") {
-    return {
-      id,
-      name: upload.name,
-      type: upload.type,
-      path: upload.path,
-      src: upload.src,
-      duration: await probeAudioDuration(upload.src),
-    }
-  }
-
-  const size = await probeImageSize(upload.src)
-  return {
-    id,
-    name: upload.name,
-    type: upload.type,
-    path: upload.path,
-    src: upload.src,
-    duration: 5,
-    width: size.width,
-    height: size.height,
-    ...(upload.thumbnail ? { thumbnail: upload.thumbnail } : {}),
-  }
 }
 
 export function setMediaDragData(event: DragEvent, mediaId: string): void {

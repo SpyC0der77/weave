@@ -16,10 +16,14 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import {
   createMediaSrcResolver,
   loadMediaLibrary,
-  loadUploadedMediaItem,
+  resetMediaLibrary,
 } from "@/lib/media-library"
-import { uploadMediaFile } from "@/lib/media-upload"
-import { requestCompositionRender } from "@/lib/render-api"
+import { importMediaFile } from "@/lib/media-import"
+import { deleteStoredMedia } from "@/lib/media-store"
+import {
+  requestCompositionRender,
+  type RenderBackend,
+} from "@/lib/render-api"
 
 import {
   buildCompositionDocument,
@@ -83,6 +87,7 @@ export function Editor() {
   const [pixelsPerSecond, setPixelsPerSecond] = useState(48)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [rendering, setRendering] = useState(false)
+  const [resetting, setResetting] = useState(false)
   const [resolution, setResolution] =
     useState<ViewportResolution>(DEFAULT_RESOLUTION)
   const previousResolutionRef = useRef(resolution)
@@ -106,11 +111,11 @@ export function Editor() {
     setMediaUploading(true)
     const toastId = toast.loading(
       files.length === 1
-        ? `Uploading ${files[0]!.name}…`
-        : `Uploading 1/${files.length}…`
+        ? `Importing ${files[0]!.name}…`
+        : `Importing 1/${files.length}…`
     )
     try {
-      const added: Awaited<ReturnType<typeof loadUploadedMediaItem>>[] = []
+      const added: Awaited<ReturnType<typeof importMediaFile>>[] = []
       for (let i = 0; i < files.length; i++) {
         const file = files[i]!
         const label =
@@ -118,32 +123,22 @@ export function Editor() {
             ? file.name
             : `${file.name} (${i + 1}/${files.length})`
 
-        toast.loading(`Uploading ${label}… 0%`, { id: toastId })
+        toast.loading(`Saving ${label}…`, { id: toastId })
 
-        const result = await uploadMediaFile(file, {
-          onProgress: ({ phase, ratio }) => {
-            if (phase === "upload") {
-              const pct = Math.round(ratio * 100)
-              toast.loading(`Uploading ${label}… ${pct}%`, { id: toastId })
+        const item = await importMediaFile(file, {
+          onProgress: ({ phase }) => {
+            if (phase === "store") {
+              toast.loading(`Saving ${label} to browser storage…`, {
+                id: toastId,
+              })
               return
             }
-            toast.loading(`Generating thumbnails for ${label}…`, {
-              id: toastId,
-            })
+            if (phase === "thumbs") {
+              toast.loading(`Generating thumbnails for ${label}…`, {
+                id: toastId,
+              })
+            }
           },
-        })
-
-        if (!result.name || !result.path || !result.type || !result.src) {
-          throw new Error("Upload succeeded but returned incomplete media info")
-        }
-
-        toast.loading(`Adding ${label} to library…`, { id: toastId })
-        const item = await loadUploadedMediaItem({
-          name: result.name,
-          path: result.path,
-          type: result.type,
-          src: result.src,
-          thumbnail: result.thumbnail,
         })
         added.push(item)
       }
@@ -165,13 +160,80 @@ export function Editor() {
         { id: toastId }
       )
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Upload failed", {
+      toast.error(err instanceof Error ? err.message : "Import failed", {
         id: toastId,
       })
     } finally {
       setMediaUploading(false)
     }
   }, [mediaUploading])
+
+  const handleResetProject = useCallback(async () => {
+    if (rendering || resetting || mediaUploading) return
+    const ok = window.confirm(
+      "Reset project?\n\nThis will clear the timeline and delete all media from browser storage, then reload the default media."
+    )
+    if (!ok) return
+
+    setResetting(true)
+    const toastId = toast.loading("Resetting project…")
+    try {
+      setClips([])
+      setSelectedClipIds([])
+      setSelectedTransitionId(null)
+      setSelectedMediaId(null)
+      previousResolutionRef.current = DEFAULT_RESOLUTION
+      setResolution(DEFAULT_RESOLUTION)
+      setPixelsPerSecond(48)
+      playback.pause()
+      playback.seek(0)
+
+      const items = await resetMediaLibrary()
+      setMediaItems(items)
+      setSelectedMediaId(items[0]?.id ?? null)
+
+      toast.success("Project reset", {
+        id: toastId,
+        description: "Default media restored",
+      })
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Could not reset project",
+        { id: toastId }
+      )
+    } finally {
+      setResetting(false)
+    }
+  }, [mediaUploading, playback, rendering, resetting])
+
+  const handleDeleteMedia = useCallback(
+    async (item: MediaItem) => {
+      const toastId = toast.loading(`Deleting ${item.name}…`)
+      try {
+        await deleteStoredMedia(item.path)
+
+        const remaining = mediaItems.filter((m) => m.id !== item.id)
+        setMediaItems(remaining)
+        setSelectedMediaId((sel) =>
+          sel === item.id ? (remaining[0]?.id ?? null) : sel
+        )
+        setClips((prev) => {
+          const next = prev.filter((clip) => clip.mediaId !== item.id)
+          return next.length === prev.length
+            ? prev
+            : reconcileTransitions(next)
+        })
+
+        toast.success(`Deleted ${item.name}`, { id: toastId })
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "Could not delete media",
+          { id: toastId }
+        )
+      }
+    },
+    [mediaItems]
+  )
 
   useEffect(() => {
     const prev = previousResolutionRef.current
@@ -862,36 +924,58 @@ export function Editor() {
     []
   )
 
-  const handleRender = useCallback(async () => {
-    if (rendering) return
-    if (clips.length === 0) {
-      toast.error("Add at least one clip to the timeline before rendering")
-      return
-    }
+  const handleRender = useCallback(
+    async (backend: RenderBackend) => {
+      if (rendering) return
+      if (clips.length === 0) {
+        toast.error("Add at least one clip to the timeline before rendering")
+        return
+      }
 
-    setRendering(true)
-    const toastId = toast.loading("Rendering composition…")
-    try {
-      const result = await requestCompositionRender(composition)
-      const seconds = ((result.elapsedMs ?? 0) / 1000).toFixed(1)
-      toast.success(`Render finished in ${seconds}s`, {
-        id: toastId,
-        description: result.output ?? "output/final.mp4",
-        action: result.url
-          ? {
-              label: "Open",
-              onClick: () => window.open(result.url, "_blank"),
-            }
-          : undefined,
-      })
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Render failed", {
-        id: toastId,
-      })
-    } finally {
-      setRendering(false)
-    }
-  }, [clips.length, composition, rendering])
+      setRendering(true)
+      const label =
+        backend === "wasm" ? "ffmpeg.wasm" : "server ffmpeg"
+      const toastId = toast.loading(`Rendering with ${label}…`)
+      try {
+        const result = await requestCompositionRender(composition, backend, {
+          onProgress: ({ message }) => {
+            toast.loading(message, { id: toastId })
+          },
+        })
+        const seconds = ((result.elapsedMs ?? 0) / 1000).toFixed(1)
+        toast.success(`Render finished in ${seconds}s`, {
+          id: toastId,
+          description:
+            result.backend === "wasm"
+              ? "Download ready"
+              : (result.output ?? "output/final.mp4"),
+          action: result.url
+            ? {
+                label: "Open",
+                onClick: () => window.open(result.url, "_blank"),
+              }
+            : result.blobUrl
+              ? {
+                  label: "Download",
+                  onClick: () => {
+                    const a = document.createElement("a")
+                    a.href = result.blobUrl!
+                    a.download = "final.mp4"
+                    a.click()
+                  },
+                }
+              : undefined,
+        })
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Render failed", {
+          id: toastId,
+        })
+      } finally {
+        setRendering(false)
+      }
+    },
+    [clips.length, composition, rendering]
+  )
 
   const handleImportComposition = useCallback(
     async (file: File) => {
@@ -950,10 +1034,12 @@ export function Editor() {
         <EditorToolbar
           resolution={resolution}
           rendering={rendering}
+          resetting={resetting}
           onOpenSettings={() => setSettingsOpen(true)}
           onImport={(file) => void handleImportComposition(file)}
           onExport={() => downloadCompositionJson(composition)}
-          onRender={() => void handleRender()}
+          onRender={(backend) => void handleRender(backend)}
+          onResetProject={() => void handleResetProject()}
         />
 
         <ResizablePanelGroup orientation="vertical" className="min-h-0 flex-1">
@@ -970,6 +1056,7 @@ export function Editor() {
                   selectedId={selectedMediaId}
                   onSelect={setSelectedMediaId}
                   onUploadFiles={handleUploadMedia}
+                  onDeleteMedia={(item) => void handleDeleteMedia(item)}
                 />
               </ResizablePanel>
 

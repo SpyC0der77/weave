@@ -58,6 +58,14 @@ function parseArgs(argv) {
     mediaRoot: process.cwd(),
     run: false,
     print: false,
+    /** Emit job JSON on stdout (for /api/render/plan + ffmpeg.wasm). */
+    planStdout: false,
+    /** Use composition-relative paths in -i args (MEMFS / staged tree). */
+    relativeInputs: false,
+    /** Comma-separated media paths that have audio (skip ffprobe). */
+    audioPaths: null,
+    /** Skip existsSync checks (plan-only / wasm). */
+    skipExists: false,
   }
 
   const positional = []
@@ -73,6 +81,27 @@ function parseArgs(argv) {
     }
     if (arg === "--print") {
       args.print = true
+      continue
+    }
+    if (arg === "--plan-stdout") {
+      args.planStdout = true
+      args.relativeInputs = true
+      args.skipExists = true
+      continue
+    }
+    if (arg === "--relative-inputs") {
+      args.relativeInputs = true
+      continue
+    }
+    if (arg === "--skip-exists") {
+      args.skipExists = true
+      continue
+    }
+    if (arg === "--audio-paths") {
+      args.audioPaths = String(argv[++i] ?? "")
+        .split(",")
+        .map((p) => p.trim().replace(/\\/g, "/"))
+        .filter(Boolean)
       continue
     }
     if (arg === "--out") {
@@ -636,8 +665,19 @@ function effectiveDuration(doc) {
  * (low → high) + video-embedded audio and audio-layer clips delayed/mixed.
  * Gaps show layers beneath (or black), same as stacking transparent layer files.
  */
-function buildSinglePassJob(doc, mediaRoot, outPath) {
+function buildSinglePassJob(doc, mediaRoot, outPath, options = {}) {
   validateComposition(doc)
+
+  const relativeInputs = options.relativeInputs === true
+  const skipExists = options.skipExists === true || relativeInputs
+  const audioPathSet =
+    options.audioPaths instanceof Set
+      ? options.audioPaths
+      : Array.isArray(options.audioPaths)
+        ? new Set(
+            options.audioPaths.map((p) => String(p).replace(/\\/g, "/"))
+          )
+        : null
 
   const duration = effectiveDuration(doc)
   const { width, height } = doc
@@ -699,9 +739,12 @@ function buildSinglePassJob(doc, mediaRoot, outPath) {
     const inputIndex = nextInput++
     const clipDur = Math.max(0.001, clip.end - clip.start)
     const mediaDur = Math.max(0.001, clip.out - clip.in)
-    const mediaPath = resolveMedia(mediaRoot, clip.path)
+    const relPath = String(clip.path).replace(/\\/g, "/")
+    const mediaPath = relativeInputs
+      ? relPath
+      : resolveMedia(mediaRoot, clip.path)
 
-    if (!existsSync(mediaPath)) {
+    if (!skipExists && !existsSync(mediaPath)) {
       throw new Error(`Media not found for clip ${clip.id}: ${mediaPath}`)
     }
 
@@ -748,7 +791,12 @@ function buildSinglePassJob(doc, mediaRoot, outPath) {
     })
 
     // Mix embedded video audio (same input) with transition-aware afades.
-    if (clip.type === "video" && mediaHasAudio(mediaPath)) {
+    const videoHasAudio = audioPathSet
+      ? audioPathSet.has(relPath)
+      : relativeInputs
+        ? true
+        : mediaHasAudio(mediaPath)
+    if (clip.type === "video" && videoHasAudio) {
       const audioFades = effectiveAudioFades(clip, allVisualClips)
       pushPreparedAudio({
         filterParts,
@@ -784,9 +832,11 @@ function buildSinglePassJob(doc, mediaRoot, outPath) {
     const inputIndex = nextInput++
     const clipDur = Math.max(0.001, clip.end - clip.start)
     const mediaDur = Math.max(0.001, clip.out - clip.in)
-    const mediaPath = resolveMedia(mediaRoot, clip.path)
+    const mediaPath = relativeInputs
+      ? String(clip.path).replace(/\\/g, "/")
+      : resolveMedia(mediaRoot, clip.path)
 
-    if (!existsSync(mediaPath)) {
+    if (!skipExists && !existsSync(mediaPath)) {
       throw new Error(`Media not found for clip ${clip.id}: ${mediaPath}`)
     }
 
@@ -858,9 +908,11 @@ function buildSinglePassJob(doc, mediaRoot, outPath) {
   }
 }
 
-function translateComposition(doc, { outDir, mediaRoot }) {
-  const outPath = path.join(outDir, "final.mp4")
-  const job = buildSinglePassJob(doc, mediaRoot, outPath)
+function translateComposition(doc, { outDir, mediaRoot, ...jobOptions }) {
+  const outPath = jobOptions.relativeInputs
+    ? "final.mp4"
+    : path.join(outDir, "final.mp4")
+  const job = buildSinglePassJob(doc, mediaRoot, outPath, jobOptions)
   return {
     duration: job.meta.duration,
     width: job.meta.width,
@@ -904,7 +956,41 @@ async function main() {
   }
 
   const doc = JSON.parse(readFileSync(options.compositionPath, "utf8"))
-  const plan = translateComposition(doc, options)
+  const jobOptions = {
+    outDir: options.outDir,
+    mediaRoot: options.mediaRoot,
+    relativeInputs: options.relativeInputs,
+    skipExists: options.skipExists,
+    audioPaths: options.audioPaths,
+  }
+  const plan = translateComposition(doc, jobOptions)
+
+  const job = plan.jobs[0]
+
+  if (options.planStdout) {
+    const mediaPaths = []
+    for (let i = 0; i < job.args.length; i++) {
+      if (job.args[i] !== "-i") continue
+      const p = job.args[i + 1]
+      if (
+        typeof p === "string" &&
+        !p.startsWith("color=") &&
+        !p.startsWith("anullsrc=")
+      ) {
+        mediaPaths.push(p)
+      }
+    }
+    process.stdout.write(
+      JSON.stringify({
+        ok: true,
+        args: job.args,
+        output: job.output,
+        mediaPaths: [...new Set(mediaPaths)],
+        meta: plan.meta,
+      })
+    )
+    return
+  }
 
   ensureDir(options.outDir)
 
@@ -914,7 +1000,6 @@ async function main() {
     process.platform === "win32" ? "render.ps1" : "render.sh"
   )
 
-  const job = plan.jobs[0]
   const serializable = {
     composition: options.compositionPath,
     mediaRoot: options.mediaRoot,

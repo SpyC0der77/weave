@@ -1,6 +1,9 @@
 /**
- * Vite middleware: POST /api/render runs the composition→ffmpeg translator.
- * GET  /api/output/<file> serves files from ./output
+ * Vite middleware:
+ *   POST /api/render/stage  — upload one media file into the render workspace
+ *   POST /api/render/plan   — composition → ffmpeg args (relative paths, for wasm)
+ *   POST /api/render        — run native ffmpeg against staged media
+ *   GET  /api/output/<file> — serve files from ./output
  */
 import { spawn } from "node:child_process"
 import {
@@ -18,9 +21,20 @@ import type { Plugin } from "vite"
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(__dirname, "..")
 const outputDir = path.join(root, "output")
+/** Staged browser media for server-side ffmpeg (`media/<file>` under here). */
+const stageDir = path.join(outputDir, "stage")
 const scriptPath = path.join(root, "scripts", "translate-composition.mjs")
 
 let rendering = false
+
+function readRawBody(req: IncomingMessage): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = []
+    req.on("data", (chunk: Buffer) => chunks.push(chunk))
+    req.on("end", () => resolve(Buffer.concat(chunks)))
+    req.on("error", reject)
+  })
+}
 
 function readJsonBody(req: IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
@@ -58,6 +72,19 @@ function contentTypeFor(filePath: string) {
   return "application/octet-stream"
 }
 
+/** Basename-only media path under stage/media/. */
+function sanitizeStagePath(raw: string): string {
+  const normalized = raw.replace(/\\/g, "/").replace(/^\/+/, "")
+  if (!normalized.startsWith("media/")) {
+    throw new Error('Media path must start with "media/"')
+  }
+  const base = path.basename(normalized)
+  if (!base || base === "." || base === "..") {
+    throw new Error("Invalid media path")
+  }
+  return `media/${base}`
+}
+
 function runRender(compositionPath: string) {
   return new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
     const child = spawn(
@@ -67,7 +94,7 @@ function runRender(compositionPath: string) {
         compositionPath,
         "--run",
         "--media",
-        root,
+        stageDir,
         "--out",
         outputDir,
       ],
@@ -104,12 +131,153 @@ function runRender(compositionPath: string) {
   })
 }
 
+function runPlan(
+  compositionPath: string,
+  audioPaths: string[]
+): Promise<{
+  ok: boolean
+  args: string[]
+  output: string
+  mediaPaths: string[]
+  meta: Record<string, unknown>
+}> {
+  return new Promise((resolve, reject) => {
+    const args = [
+      scriptPath,
+      compositionPath,
+      "--plan-stdout",
+      "--out",
+      outputDir,
+    ]
+    if (audioPaths.length > 0) {
+      args.push("--audio-paths", audioPaths.join(","))
+    }
+
+    const child = spawn(process.execPath, args, {
+      cwd: root,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: process.env,
+    })
+
+    let stdout = ""
+    let stderr = ""
+    child.stdout?.on("data", (d: Buffer) => {
+      stdout += d.toString()
+    })
+    child.stderr?.on("data", (d: Buffer) => {
+      const text = d.toString()
+      stderr += text
+      process.stderr.write(text)
+    })
+    child.on("error", reject)
+    child.on("exit", (code) => {
+      if (code !== 0) {
+        reject(
+          new Error(
+            `Plan failed (exit ${code})${stderr ? `: ${stderr.slice(-500)}` : ""}`
+          )
+        )
+        return
+      }
+      try {
+        resolve(JSON.parse(stdout) as {
+          ok: boolean
+          args: string[]
+          output: string
+          mediaPaths: string[]
+          meta: Record<string, unknown>
+        })
+      } catch (err) {
+        reject(
+          new Error(
+            `Plan returned invalid JSON: ${err instanceof Error ? err.message : String(err)}`
+          )
+        )
+      }
+    })
+  })
+}
+
 export function weaveRenderApi(): Plugin {
   return {
     name: "weave-render-api",
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
         const url = req.url?.split("?")[0] ?? ""
+
+        if (url === "/api/render/stage" && req.method === "POST") {
+          try {
+            const rawPath = req.headers["x-media-path"]
+            if (typeof rawPath !== "string" || !rawPath.trim()) {
+              sendJson(res, 400, {
+                ok: false,
+                error: "Missing X-Media-Path header (e.g. media/clip.mp4)",
+              })
+              return
+            }
+            const mediaPath = sanitizeStagePath(decodeURIComponent(rawPath))
+            const body = await readRawBody(req)
+            if (!body.length) {
+              sendJson(res, 400, { ok: false, error: "Empty file body" })
+              return
+            }
+
+            const dest = path.join(stageDir, mediaPath)
+            mkdirSync(path.dirname(dest), { recursive: true })
+            writeFileSync(dest, body)
+            console.log(`[weave] Staged ${mediaPath} (${body.length} bytes)`)
+            sendJson(res, 200, { ok: true, path: mediaPath })
+          } catch (err) {
+            console.error("[weave] Stage error:", err)
+            sendJson(res, 500, {
+              ok: false,
+              error: err instanceof Error ? err.message : String(err),
+            })
+          }
+          return
+        }
+
+        if (url === "/api/render/plan" && req.method === "POST") {
+          try {
+            const body = (await readJsonBody(req)) as {
+              composition?: { version?: number }
+              audioPaths?: string[]
+            } | null
+            const composition = body?.composition
+            if (!composition || composition.version !== 1) {
+              sendJson(res, 400, {
+                ok: false,
+                error: "Body must include composition (version: 1)",
+              })
+              return
+            }
+
+            mkdirSync(outputDir, { recursive: true })
+            const compositionPath = path.join(
+              outputDir,
+              "composition.plan.json"
+            )
+            writeFileSync(
+              compositionPath,
+              JSON.stringify(composition, null, 2),
+              "utf8"
+            )
+
+            const audioPaths = Array.isArray(body?.audioPaths)
+              ? body.audioPaths.map((p) => String(p).replace(/\\/g, "/"))
+              : []
+
+            const plan = await runPlan(compositionPath, audioPaths)
+            sendJson(res, 200, plan as unknown as Record<string, unknown>)
+          } catch (err) {
+            console.error("[weave] Plan error:", err)
+            sendJson(res, 500, {
+              ok: false,
+              error: err instanceof Error ? err.message : String(err),
+            })
+          }
+          return
+        }
 
         if (url === "/api/render" && req.method === "POST") {
           if (rendering) {
@@ -133,6 +301,7 @@ export function weaveRenderApi(): Plugin {
             }
 
             mkdirSync(outputDir, { recursive: true })
+            mkdirSync(path.join(stageDir, "media"), { recursive: true })
             const compositionPath = path.join(
               outputDir,
               "composition.live.json"
@@ -145,7 +314,7 @@ export function weaveRenderApi(): Plugin {
 
             rendering = true
             const started = Date.now()
-            console.log("\n[weave] Starting render…")
+            console.log("\n[weave] Starting server render (staged media)…")
             await runRender(compositionPath)
             const elapsedMs = Date.now() - started
             const finalPath = path.join(outputDir, "final.mp4")
