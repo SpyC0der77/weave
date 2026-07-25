@@ -1,8 +1,11 @@
 import type { CompositionDocument } from "@/composition"
 import {
   getStoredMediaMeta,
+  mediaFileName,
+  putStoredMediaMeta,
   readMediaBlob,
 } from "@/lib/media-store"
+import { probeHasAudio } from "@/lib/media-thumbs-client"
 
 export type RenderBackend = "server" | "wasm"
 
@@ -130,10 +133,47 @@ async function loadFfmpeg() {
   return ffmpeg
 }
 
-function dirnameVirtual(filePath: string): string {
-  const normalized = filePath.replace(/\\/g, "/")
-  const idx = normalized.lastIndexOf("/")
-  return idx >= 0 ? normalized.slice(0, idx) : ""
+/** Resolve which composition media paths actually have audio (and refresh meta). */
+async function resolveAudioPaths(mediaPaths: string[]): Promise<string[]> {
+  const audioPaths: string[] = []
+  for (const mediaPath of mediaPaths) {
+    const meta = await getStoredMediaMeta(mediaPath)
+    if (!meta) continue
+    if (meta.type === "audio") {
+      audioPaths.push(mediaPath)
+      continue
+    }
+    if (meta.type !== "video") continue
+
+    // Always re-probe before wasm plan — stale hasAudio:true (e.g. silent
+    // butterfly.mp4 from an older seed) maps missing [n:a] and fails encode.
+    const file = await readMediaBlob(mediaPath)
+    if (!file) continue
+    const url = URL.createObjectURL(file)
+    let hasAudio = false
+    try {
+      hasAudio = await probeHasAudio(url)
+      if (meta.hasAudio !== hasAudio) {
+        await putStoredMediaMeta({ ...meta, hasAudio })
+      }
+    } finally {
+      URL.revokeObjectURL(url)
+    }
+    if (hasAudio) audioPaths.push(mediaPath)
+  }
+  return audioPaths
+}
+
+function rewritePlanInputPaths(
+  args: string[],
+  pathMap: Map<string, string>
+): string[] {
+  return args.map((arg, index) => {
+    if (args[index - 1] === "-i" && pathMap.has(arg)) {
+      return pathMap.get(arg)!
+    }
+    return arg
+  })
 }
 
 /** Plan on Vite, encode in the browser with ffmpeg.wasm (no media upload). */
@@ -144,16 +184,12 @@ export async function requestWasmRender(
   const onProgress = options?.onProgress
   const mediaPaths = collectCompositionMediaPaths(composition)
 
-  const audioPaths: string[] = []
-  for (const mediaPath of mediaPaths) {
-    const meta = await getStoredMediaMeta(mediaPath)
-    if (meta?.hasAudio || meta?.type === "audio") {
-      audioPaths.push(mediaPath)
-    } else if (meta?.type === "video" && meta.hasAudio !== false) {
-      // Unknown / assumed — include so embedded audio isn't dropped.
-      audioPaths.push(mediaPath)
-    }
-  }
+  onProgress?.({
+    phase: "plan",
+    message: "Detecting audio streams…",
+    ratio: 0.05,
+  })
+  const audioPaths = await resolveAudioPaths(mediaPaths)
 
   onProgress?.({
     phase: "plan",
@@ -186,15 +222,25 @@ export async function requestWasmRender(
   })
 
   const ffmpeg = await loadFfmpeg()
-  const createdDirs = new Set<string>()
+  const logs: string[] = []
+  ffmpeg.on("log", ({ message }) => {
+    logs.push(message)
+  })
 
   try {
     const pathsToWrite = plan.mediaPaths?.length
       ? plan.mediaPaths
       : mediaPaths
 
+    // Flatten to basenames in MEMFS — nested paths are fragile in wasm FS.
+    const pathMap = new Map<string, string>()
+    for (const mediaPath of pathsToWrite) {
+      pathMap.set(mediaPath, mediaFileName(mediaPath))
+    }
+
     for (let i = 0; i < pathsToWrite.length; i++) {
       const mediaPath = pathsToWrite[i]!
+      const virtualName = pathMap.get(mediaPath)!
       onProgress?.({
         phase: "encode",
         message: `Loading ${mediaPath} into wasm…`,
@@ -202,13 +248,8 @@ export async function requestWasmRender(
       })
       const file = await readMediaBlob(mediaPath)
       if (!file) throw new Error(`Media not in browser storage: ${mediaPath}`)
-      const dir = dirnameVirtual(mediaPath)
-      if (dir && !createdDirs.has(dir)) {
-        await ffmpeg.createDir(dir)
-        createdDirs.add(dir)
-      }
       const data = new Uint8Array(await file.arrayBuffer())
-      await ffmpeg.writeFile(mediaPath, data)
+      await ffmpeg.writeFile(virtualName, data)
     }
 
     onProgress?.({
@@ -219,10 +260,14 @@ export async function requestWasmRender(
 
     const started = Date.now()
     // Drop leading binary name if present; exec takes flags only.
-    const args = plan.args[0] === "ffmpeg" ? plan.args.slice(1) : plan.args
+    const rawArgs = plan.args[0] === "ffmpeg" ? plan.args.slice(1) : plan.args
+    const args = rewritePlanInputPaths(rawArgs, pathMap)
     const code = await ffmpeg.exec(args)
     if (code !== 0) {
-      throw new Error(`ffmpeg.wasm exited with code ${code}`)
+      const tail = logs.slice(-30).join("\n")
+      throw new Error(
+        `ffmpeg.wasm exited with code ${code}${tail ? `:\n${tail}` : ""}`
+      )
     }
 
     const outName = plan.output || "final.mp4"

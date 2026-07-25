@@ -5,6 +5,7 @@ import type {
   MediaSpriteSheet,
   MediaType,
 } from "@/components/editor/types"
+import { probeHasAudio } from "@/lib/media-thumbs-client"
 import {
   clearAllStoredMedia,
   getMediaObjectUrl,
@@ -240,6 +241,7 @@ async function seedDefaultMediaIntoStore(): Promise<void> {
       let duration = 5
       let width: number | undefined
       let height: number | undefined
+      let hasAudio = false
       const objectUrl = URL.createObjectURL(blob)
       try {
         if (source.type === "video") {
@@ -247,8 +249,10 @@ async function seedDefaultMediaIntoStore(): Promise<void> {
           duration = meta.duration
           width = meta.width
           height = meta.height
+          hasAudio = await probeHasAudio(objectUrl)
         } else if (source.type === "audio") {
           duration = await probeAudioDuration(objectUrl)
+          hasAudio = true
         } else {
           const size = await probeImageSize(objectUrl)
           width = size.width
@@ -302,7 +306,7 @@ async function seedDefaultMediaIntoStore(): Promise<void> {
         createdAt: Date.now(),
         hasThumbnail,
         hasSprite,
-        hasAudio: source.type === "video" || source.type === "audio",
+        hasAudio,
       })
     } catch (err) {
       console.warn(`[weave] Failed to seed ${source.path}`, err)

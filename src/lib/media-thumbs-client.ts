@@ -134,7 +134,9 @@ export async function generateVideoSprite(
     const ctx = canvas.getContext("2d")
     if (!ctx) return null
 
-    const SAMPLE_OFFSET = 1
+    // Sample mid-second (0.5, 1.5, …) so each 1s filmstrip cell shows the
+    // middle of its window instead of the leading edge (which reads late).
+    const SAMPLE_OFFSET = 0.5
     const cues: string[] = ["WEBVTT", ""]
     for (let i = 0; i < frameCount; i++) {
       await seekVideo(video, i + SAMPLE_OFFSET)
@@ -176,37 +178,60 @@ function formatVttTime(seconds: number): string {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(whole).padStart(2, "0")}.${String(ms).padStart(3, "0")}`
 }
 
-/** Probe whether a media URL has an audio track (video/audio). */
-export function probeHasAudio(src: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const el = document.createElement("video")
-    el.preload = "metadata"
-    el.muted = true
-    const done = (value: boolean) => {
-      el.removeAttribute("src")
-      el.load()
-      resolve(value)
+type VideoAudioProbeEl = HTMLVideoElement & {
+  audioTracks?: { length: number }
+  mozHasAudio?: boolean
+  captureStream?: () => MediaStream
+  mozCaptureStream?: () => MediaStream
+}
+
+/**
+ * Probe whether a media URL has an audio track.
+ * Defaults to false when unknown — safer for ffmpeg (mapping missing [n:a] fails).
+ */
+export async function probeHasAudio(src: string): Promise<boolean> {
+  const el = document.createElement("video") as VideoAudioProbeEl
+  el.preload = "auto"
+  el.muted = true
+  el.playsInline = true
+  el.setAttribute("playsinline", "")
+
+  const cleanup = () => {
+    el.pause()
+    el.removeAttribute("src")
+    el.load()
+  }
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      el.onloadeddata = () => resolve()
+      el.onerror = () => reject(new Error("Could not load media for audio probe"))
+      el.src = src
+    })
+
+    if (typeof el.mozHasAudio === "boolean") {
+      return el.mozHasAudio
     }
-    el.onloadedmetadata = () => {
-      // Browser doesn't expose track count reliably; capture trick:
-      const anyEl = el as HTMLVideoElement & {
-        audioTracks?: { length: number }
-        mozHasAudio?: boolean
-        webkitAudioDecodedByteCount?: number
-      }
-      if (typeof anyEl.mozHasAudio === "boolean") {
-        done(anyEl.mozHasAudio)
-        return
-      }
-      if (anyEl.audioTracks && typeof anyEl.audioTracks.length === "number") {
-        done(anyEl.audioTracks.length > 0)
-        return
-      }
-      // Assume video may have audio — plan builder can still work; amix is tolerant
-      // if we only attach when captureStream has audio... Default true for video.
-      done(true)
+    if (el.audioTracks && typeof el.audioTracks.length === "number") {
+      return el.audioTracks.length > 0
     }
-    el.onerror = () => done(false)
-    el.src = src
-  })
+
+    try {
+      await el.play()
+      const stream = el.captureStream?.() ?? el.mozCaptureStream?.()
+      el.pause()
+      if (stream) {
+        return stream.getAudioTracks().length > 0
+      }
+    } catch {
+      // play()/captureStream may be blocked — fall through
+    }
+
+    // Unknown: omit audio in the ffmpeg plan rather than map a missing stream.
+    return false
+  } catch {
+    return false
+  } finally {
+    cleanup()
+  }
 }
