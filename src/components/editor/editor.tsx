@@ -60,9 +60,14 @@ import {
   type TransitionType,
 } from "./transitions"
 import type { MediaItem, TimelineClip } from "./types"
+import {
+  PlaybackClockProvider,
+  usePlaybackClockInstance,
+} from "./playback-clock"
 import { VideoPreview } from "./video-preview"
 
 export function Editor() {
+  const playback = usePlaybackClockInstance()
   const [mediaItems, setMediaItems] = useState<MediaItem[]>([])
   const [mediaLoading, setMediaLoading] = useState(true)
   const [mediaUploading, setMediaUploading] = useState(false)
@@ -75,8 +80,6 @@ export function Editor() {
     string | null
   >(null)
   const [clips, setClips] = useState<TimelineClip[]>([])
-  const [currentTime, setCurrentTime] = useState(0)
-  const [isPlaying, setIsPlaying] = useState(false)
   const [pixelsPerSecond, setPixelsPerSecond] = useState(48)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [rendering, setRendering] = useState(false)
@@ -252,40 +255,13 @@ export function Editor() {
     [clips]
   )
 
-  const seek = useCallback(
-    (time: number) => {
-      setCurrentTime(Math.min(Math.max(time, 0), timelineDuration))
-    },
-    [timelineDuration]
-  )
+  useEffect(() => {
+    playback.setSeekMax(timelineDuration)
+  }, [playback, timelineDuration])
 
   useEffect(() => {
-    setCurrentTime((t) => Math.min(t, timelineDuration))
-  }, [timelineDuration])
-
-  useEffect(() => {
-    if (!isPlaying) return
-
-    let frame = 0
-    let last = performance.now()
-
-    const tick = (now: number) => {
-      const delta = (now - last) / 1000
-      last = now
-      setCurrentTime((prev) => {
-        const next = prev + delta
-        if (next >= contentDuration) {
-          setIsPlaying(false)
-          return contentDuration
-        }
-        return next
-      })
-      frame = requestAnimationFrame(tick)
-    }
-
-    frame = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(frame)
-  }, [isPlaying, contentDuration])
+    playback.setContentDuration(contentDuration)
+  }, [contentDuration, playback])
 
   const resolveTrackId = useCallback(
     (mediaType: MediaItem["type"], trackId: string) => {
@@ -385,10 +361,16 @@ export function Editor() {
       setClips((prev) => reconcileTransitions([...prev, clip]))
       setSelectedClipIds([clipId])
       setSelectedMediaId(media.id)
-      setIsPlaying(false)
-      setCurrentTime(clip.start)
+      playback.pause()
+      playback.seek(clip.start)
     },
-    [constrainPlacement, mediaItems, resolution.height, resolution.width]
+    [
+      constrainPlacement,
+      mediaItems,
+      playback,
+      resolution.height,
+      resolution.width,
+    ]
   )
 
   const handleClipLayoutChange = useCallback(
@@ -503,14 +485,14 @@ export function Editor() {
       toast.error("Select a clip to split")
       return
     }
-    const result = splitClipAtTime(clips, selectedClipId, currentTime)
+    const result = splitClipAtTime(clips, selectedClipId, playback.getTime())
     if (result.error) {
       toast.error(result.error)
       return
     }
     setClips(reconcileTransitions(result.clips))
-    setIsPlaying(false)
-  }, [clips, currentTime, selectedClipId])
+    playback.pause()
+  }, [clips, playback, selectedClipId])
 
   const handleDropTransition = useCallback(
     ({
@@ -927,8 +909,8 @@ export function Editor() {
         setClips(reconcileTransitions(imported.clips))
         setSelectedClipIds([])
         setSelectedTransitionId(null)
-        setIsPlaying(false)
-        setCurrentTime(0)
+        playback.pause()
+        playback.seek(0)
 
         const clipCount = imported.clips.length
         const descriptionParts: string[] = []
@@ -958,12 +940,13 @@ export function Editor() {
         )
       }
     },
-    [mediaItems, rendering]
+    [mediaItems, playback, rendering]
   )
 
   return (
-    <TooltipProvider>
-      <div className="flex h-svh flex-col overflow-hidden bg-background text-foreground">
+    <PlaybackClockProvider clock={playback}>
+      <TooltipProvider>
+        <div className="flex h-svh flex-col overflow-hidden bg-background text-foreground">
         <EditorToolbar
           resolution={resolution}
           rendering={rendering}
@@ -995,21 +978,16 @@ export function Editor() {
               <ResizablePanel defaultSize="56" minSize="30" className="min-h-0">
                 <VideoPreview
                   composition={composition}
-                  currentTime={currentTime}
-                  isPlaying={isPlaying}
                   selectedClipId={selectedClipId}
                   selectedClipAspectRatio={selectedClipAspectRatio}
                   resolveSrc={resolveSrc}
-                  onTogglePlay={() => setIsPlaying((p) => !p)}
-                  onSeek={seek}
-                  onSkip={(delta) => seek(currentTime + delta)}
                   onSelectClip={selectClip}
                   onClipLayoutChange={handleClipLayoutChange}
                   onDropMedia={(mediaId) =>
                     handleDropMedia({
                       mediaId,
                       trackId: "v1",
-                      start: currentTime,
+                      start: playback.getTime(),
                     })
                   }
                 />
@@ -1055,14 +1033,12 @@ export function Editor() {
               tracks={TRACKS}
               clips={clips}
               duration={timelineDuration}
-              currentTime={currentTime}
               selectedClipIds={selectedClipIds}
               selectedTransitionId={selectedTransitionId}
               pixelsPerSecond={pixelsPerSecond}
               spritesByPath={spritesByPath}
               thumbsByPath={thumbsByPath}
               aspectsByPath={aspectsByPath}
-              onSeek={seek}
               onSelectClips={selectClips}
               onSelectTransition={selectTransition}
               onZoom={(delta) =>
@@ -1082,13 +1058,14 @@ export function Editor() {
           </ResizablePanel>
         </ResizablePanelGroup>
 
-        <EditorSettingsDialog
-          open={settingsOpen}
-          onOpenChange={setSettingsOpen}
-          resolution={resolution}
-          onResolutionChange={setResolution}
-        />
-      </div>
-    </TooltipProvider>
+          <EditorSettingsDialog
+            open={settingsOpen}
+            onOpenChange={setSettingsOpen}
+            resolution={resolution}
+            onResolutionChange={setResolution}
+          />
+        </div>
+      </TooltipProvider>
+    </PlaybackClockProvider>
   )
 }

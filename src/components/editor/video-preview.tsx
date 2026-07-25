@@ -1,4 +1,4 @@
-import { useState, type DragEvent } from "react"
+import { useState, useSyncExternalStore, type DragEvent } from "react"
 import {
   Maximize2,
   Pause,
@@ -25,19 +25,19 @@ import { getMediaDragId, MEDIA_DRAG_MIME } from "@/lib/media-library"
 import { cn } from "@/lib/utils"
 
 import { ClipLayoutOverlay } from "./clip-layout-overlay"
+import {
+  useIsPlaying,
+  usePlaybackClock,
+  usePlaybackTime,
+} from "./playback-clock"
 import { formatTimecode } from "./utils"
 
 type VideoPreviewProps = {
   composition: CompositionDocument
-  currentTime: number
-  isPlaying: boolean
   selectedClipId: string | null
   /** Source media aspect ratio (width/height) for the selected clip */
   selectedClipAspectRatio: number | null
   resolveSrc: (path: string) => string
-  onTogglePlay: () => void
-  onSeek: (time: number) => void
-  onSkip: (delta: number) => void
   onSelectClip: (clipId: string | null) => void
   onClipLayoutChange: (clipId: string, layout: CompositionClipLayout) => void
   /** Drop media from the library onto the viewport at the playhead. */
@@ -65,27 +65,124 @@ function isSelectedClipActive(
   return false
 }
 
+/** Isolates playhead ticks so the rest of VideoPreview stays still. */
+function LiveCompositionPreview({
+  composition,
+  volume,
+  resolveSrc,
+  onSelectClip,
+}: {
+  composition: CompositionDocument
+  volume: number
+  resolveSrc: (path: string) => string
+  onSelectClip: (clipId: string | null) => void
+}) {
+  const currentTime = usePlaybackTime()
+  const isPlaying = useIsPlaying()
+  return (
+    <CompositionPreview
+      composition={composition}
+      currentTime={currentTime}
+      isPlaying={isPlaying}
+      volume={volume}
+      resolveSrc={resolveSrc}
+      onSelectClip={onSelectClip}
+      className="size-full"
+    />
+  )
+}
+
+/** Re-renders only when the overlay should appear/disappear. */
+function LayoutOverlayGate({
+  composition,
+  selectedClipId,
+  selectedClipAspectRatio,
+  onLayoutChange,
+}: {
+  composition: CompositionDocument
+  selectedClipId: string | null
+  selectedClipAspectRatio: number | null
+  onLayoutChange: (clipId: string, layout: CompositionClipLayout) => void
+}) {
+  const playback = usePlaybackClock()
+  const show = useSyncExternalStore(
+    playback.subscribe,
+    () =>
+      isSelectedClipActive(composition, selectedClipId, playback.getTime()) &&
+      selectedClipAspectRatio != null &&
+      selectedClipAspectRatio > 0,
+    () => false
+  )
+
+  if (!show || !selectedClipId || selectedClipAspectRatio == null) return null
+
+  return (
+    <ClipLayoutOverlay
+      composition={composition}
+      clipId={selectedClipId}
+      aspectRatio={selectedClipAspectRatio}
+      onLayoutChange={onLayoutChange}
+    />
+  )
+}
+
+function PlayPauseButton() {
+  const playback = usePlaybackClock()
+  const isPlaying = useIsPlaying()
+  return (
+    <Button
+      variant="secondary"
+      size="icon"
+      aria-label={isPlaying ? "Pause" : "Play"}
+      onClick={() => playback.toggle()}
+      className="mx-0.5"
+    >
+      {isPlaying ? <Pause /> : <Play />}
+    </Button>
+  )
+}
+
+function PlaybackTimecode({ duration }: { duration: number }) {
+  const currentTime = usePlaybackTime()
+  return (
+    <span className="min-w-28 font-mono text-[0.6875rem] tabular-nums text-muted-foreground">
+      {formatTimecode(currentTime)}
+      <span className="mx-1 text-border">/</span>
+      {formatTimecode(duration)}
+    </span>
+  )
+}
+
+function PlaybackScrubber({ duration }: { duration: number }) {
+  const playback = usePlaybackClock()
+  const currentTime = usePlaybackTime()
+  return (
+    <Slider
+      value={[currentTime]}
+      min={0}
+      max={duration}
+      step={0.01}
+      onValueChange={(value) => {
+        const next = Array.isArray(value) ? value[0] : value
+        if (typeof next === "number") playback.seek(next)
+      }}
+    />
+  )
+}
+
 export function VideoPreview({
   composition,
-  currentTime,
-  isPlaying,
   selectedClipId,
   selectedClipAspectRatio,
   resolveSrc,
-  onTogglePlay,
-  onSeek,
-  onSkip,
   onSelectClip,
   onClipLayoutChange,
   onDropMedia,
 }: VideoPreviewProps) {
   const { width, height, duration } = composition
+  const playback = usePlaybackClock()
   const [volume, setVolume] = useState(0.7)
   const [mediaDropActive, setMediaDropActive] = useState(false)
-  const showLayoutOverlay =
-    isSelectedClipActive(composition, selectedClipId, currentTime) &&
-    selectedClipAspectRatio != null &&
-    selectedClipAspectRatio > 0
 
   function isMediaDrag(event: DragEvent): boolean {
     return Array.from(event.dataTransfer.types).includes(MEDIA_DRAG_MIME)
@@ -133,24 +230,19 @@ export function VideoPreview({
             onDrop={handleDrop}
           >
             <div className="absolute inset-0 z-0 overflow-hidden">
-              <CompositionPreview
+              <LiveCompositionPreview
                 composition={composition}
-                currentTime={currentTime}
-                isPlaying={isPlaying}
                 volume={volume}
                 resolveSrc={resolveSrc}
                 onSelectClip={onSelectClip}
-                className="size-full"
               />
             </div>
-            {showLayoutOverlay && selectedClipId && selectedClipAspectRatio ? (
-              <ClipLayoutOverlay
-                composition={composition}
-                clipId={selectedClipId}
-                aspectRatio={selectedClipAspectRatio}
-                onLayoutChange={onClipLayoutChange}
-              />
-            ) : null}
+            <LayoutOverlayGate
+              composition={composition}
+              selectedClipId={selectedClipId}
+              selectedClipAspectRatio={selectedClipAspectRatio}
+              onLayoutChange={onClipLayoutChange}
+            />
             {mediaDropActive ? (
               <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-primary/10">
                 <span className="rounded-md bg-background/90 px-3 py-1.5 text-xs font-medium text-foreground shadow-sm ring-1 ring-border">
@@ -171,7 +263,7 @@ export function VideoPreview({
                   variant="ghost"
                   size="icon-sm"
                   aria-label="Skip back"
-                  onClick={() => onSkip(-1)}
+                  onClick={() => playback.skip(-1)}
                 />
               }
             >
@@ -180,15 +272,7 @@ export function VideoPreview({
             <TooltipContent>Back 1s</TooltipContent>
           </Tooltip>
 
-          <Button
-            variant="secondary"
-            size="icon"
-            aria-label={isPlaying ? "Pause" : "Play"}
-            onClick={onTogglePlay}
-            className="mx-0.5"
-          >
-            {isPlaying ? <Pause /> : <Play />}
-          </Button>
+          <PlayPauseButton />
 
           <Tooltip>
             <TooltipTrigger
@@ -197,7 +281,7 @@ export function VideoPreview({
                   variant="ghost"
                   size="icon-sm"
                   aria-label="Skip forward"
-                  onClick={() => onSkip(1)}
+                  onClick={() => playback.skip(1)}
                 />
               }
             >
@@ -209,23 +293,10 @@ export function VideoPreview({
 
         <Separator orientation="vertical" className="mx-1 h-4" />
 
-        <span className="min-w-28 font-mono text-[0.6875rem] tabular-nums text-muted-foreground">
-          {formatTimecode(currentTime)}
-          <span className="mx-1 text-border">/</span>
-          {formatTimecode(duration)}
-        </span>
+        <PlaybackTimecode duration={duration} />
 
         <div className="mx-2 flex min-w-0 flex-1 items-center">
-          <Slider
-            value={[currentTime]}
-            min={0}
-            max={duration}
-            step={0.01}
-            onValueChange={(value) => {
-              const next = Array.isArray(value) ? value[0] : value
-              if (typeof next === "number") onSeek(next)
-            }}
-          />
+          <PlaybackScrubber duration={duration} />
         </div>
 
         <div className="flex items-center gap-1">

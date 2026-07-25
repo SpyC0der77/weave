@@ -3,6 +3,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type CSSProperties,
   type DragEvent,
   type PointerEvent as ReactPointerEvent,
@@ -29,6 +30,7 @@ import {
 } from "./clip-placement"
 import { ClipFilmstrip } from "./clip-filmstrip"
 import { TransitionOverlapControl } from "./crossfade-overlap-control"
+import { usePlaybackClock } from "./playback-clock"
 import { snapClipStart, snapToFrame } from "./timeline-snap"
 import {
   findTransitionJunction,
@@ -42,7 +44,6 @@ type TimelineProps = {
   tracks: TimelineTrack[]
   clips: TimelineClip[]
   duration: number
-  currentTime: number
   selectedClipIds: string[]
   selectedTransitionId: string | null
   pixelsPerSecond: number
@@ -52,7 +53,6 @@ type TimelineProps = {
   thumbsByPath?: Map<string, string>
   /** Optional width/height aspect for image stills. */
   aspectsByPath?: Map<string, number>
-  onSeek: (time: number) => void
   onSelectClips: (ids: string[]) => void
   onSelectTransition: (fromClipId: string | null) => void
   onZoom: (delta: number) => void
@@ -141,14 +141,12 @@ export function Timeline({
   tracks,
   clips,
   duration,
-  currentTime,
   selectedClipIds,
   selectedTransitionId,
   pixelsPerSecond,
   spritesByPath,
   thumbsByPath,
   aspectsByPath,
-  onSeek,
   onSelectClips,
   onSelectTransition,
   onZoom,
@@ -161,7 +159,11 @@ export function Timeline({
   onSplitClip,
   resolveTrackId,
 }: TimelineProps) {
+  const playback = usePlaybackClock()
   const trackAreaRef = useRef<HTMLDivElement>(null)
+  const rulerPlayheadRef = useRef<HTMLDivElement>(null)
+  const trackPlayheadRef = useRef<HTMLDivElement>(null)
+  const pixelsPerSecondRef = useRef(pixelsPerSecond)
   const [dropTargetTrackId, setDropTargetTrackId] = useState<string | null>(
     null
   )
@@ -178,37 +180,51 @@ export function Timeline({
   const dragRef = useRef(drag)
   const previewsRef = useRef(previews)
   const clipsRef = useRef(clips)
-  const currentTimeRef = useRef(currentTime)
   const resolveTrackIdRef = useRef(resolveTrackId)
   const onMoveClipsRef = useRef(onMoveClips)
   const onTrimClipRef = useRef(onTrimClip)
-  const onSeekRef = useRef(onSeek)
   const onSelectClipsRef = useRef(onSelectClips)
   const durationRef = useRef(duration)
   const selectedClipIdsRef = useRef(selectedClipIds)
   const marqueeRef = useRef(marquee)
 
+  const syncPlayheadDom = (time: number, pps: number) => {
+    if (rulerPlayheadRef.current) {
+      rulerPlayheadRef.current.style.left = `${time * pps}px`
+    }
+    if (trackPlayheadRef.current) {
+      trackPlayheadRef.current.style.left = `${LABEL_WIDTH + time * pps}px`
+    }
+  }
+
+  useEffect(() => {
+    pixelsPerSecondRef.current = pixelsPerSecond
+    syncPlayheadDom(playback.getTime(), pixelsPerSecond)
+  }, [playback, pixelsPerSecond])
+
+  useEffect(() => {
+    return playback.subscribe(() => {
+      syncPlayheadDom(playback.getTime(), pixelsPerSecondRef.current)
+    })
+  }, [playback])
+
   useEffect(() => {
     dragRef.current = drag
     previewsRef.current = previews
     clipsRef.current = clips
-    currentTimeRef.current = currentTime
     resolveTrackIdRef.current = resolveTrackId
     onMoveClipsRef.current = onMoveClips
     onTrimClipRef.current = onTrimClip
-    onSeekRef.current = onSeek
     onSelectClipsRef.current = onSelectClips
     durationRef.current = duration
     selectedClipIdsRef.current = selectedClipIds
     marqueeRef.current = marquee
   }, [
     clips,
-    currentTime,
     drag,
     duration,
     marquee,
     onMoveClips,
-    onSeek,
     onSelectClips,
     onTrimClip,
     previews,
@@ -273,7 +289,7 @@ export function Timeline({
   }
 
   function handleSeekFromPointer(clientX: number) {
-    onSeek(Math.min(snapToFrame(timeFromClientX(clientX)), duration))
+    playback.seek(Math.min(snapToFrame(timeFromClientX(clientX)), duration))
   }
 
   function beginRulerScrub(event: ReactPointerEvent<HTMLElement>) {
@@ -362,7 +378,7 @@ export function Timeline({
     if (!scrubbing) return
 
     const onMove = (event: PointerEvent) => {
-      onSeekRef.current(
+      playback.seek(
         Math.min(
           snapToFrame(timeFromClientX(event.clientX)),
           durationRef.current
@@ -379,7 +395,7 @@ export function Timeline({
       window.removeEventListener("pointerup", onUp)
       window.removeEventListener("pointercancel", onUp)
     }
-  }, [scrubbing])
+  }, [playback, scrubbing])
 
   // Rubber-band select on empty timeline space.
   useEffect(() => {
@@ -611,7 +627,7 @@ export function Timeline({
         const snappedStart = snapClipStart({
           rawStart,
           duration: anchor.duration,
-          currentTime: currentTimeRef.current,
+          currentTime: playback.getTime(),
           edgeTimes,
           pixelsPerSecond,
         })
@@ -807,7 +823,7 @@ export function Timeline({
       if (event.key === "s" || event.key === "S") {
         if (!selectedClipId) return
         const clip = clips.find((c) => c.id === selectedClipId)
-        if (!canSplitClipAtTime(clip, currentTime)) return
+        if (!canSplitClipAtTime(clip, playback.getTime())) return
         event.preventDefault()
         onSplitClip()
         return
@@ -827,10 +843,10 @@ export function Timeline({
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [
     clips,
-    currentTime,
     onDeleteClips,
     onRemoveTransition,
     onSplitClip,
+    playback,
     selectedClipId,
     selectedClipIds,
     selectedTransitionId,
@@ -839,7 +855,11 @@ export function Timeline({
   const selectedClip = selectedClipId
     ? clips.find((c) => c.id === selectedClipId)
     : null
-  const splitEnabled = canSplitClipAtTime(selectedClip, currentTime)
+  const splitEnabled = useSyncExternalStore(
+    playback.subscribe,
+    () => canSplitClipAtTime(selectedClip, playback.getTime()),
+    () => false
+  )
 
   const marqueeBox = useMemo(() => {
     if (!marquee?.active || !trackAreaRef.current) return null
@@ -989,8 +1009,9 @@ export function Timeline({
                 </div>
               ))}
               <div
+                ref={rulerPlayheadRef}
                 className="pointer-events-none absolute inset-y-0 z-10 w-px -translate-x-1/2 bg-red-500"
-                style={{ left: currentTime * pixelsPerSecond }}
+                style={{ left: playback.getTime() * pixelsPerSecond }}
               >
                 <div className="absolute top-0 left-1/2 size-0 -translate-x-1/2 border-x-[5px] border-t-[7px] border-x-transparent border-t-red-500" />
               </div>
@@ -1262,9 +1283,10 @@ export function Timeline({
           })}
 
           <div
+            ref={trackPlayheadRef}
             className="pointer-events-none absolute z-50 w-px -translate-x-1/2 bg-red-500"
             style={{
-              left: LABEL_WIDTH + currentTime * pixelsPerSecond,
+              left: LABEL_WIDTH + playback.getTime() * pixelsPerSecond,
               top: RULER_HEIGHT,
               height: tracks.length * TRACK_HEIGHT,
             }}
