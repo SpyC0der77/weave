@@ -120,7 +120,7 @@ export function VideoPreview({
         <div className="grid size-full place-items-center [container-type:size]">
           <div
             className={cn(
-              "relative border border-border shadow-sm",
+              "relative isolate border border-border shadow-sm",
               mediaDropActive && "ring-2 ring-primary/50"
             )}
             style={{
@@ -152,7 +152,7 @@ export function VideoPreview({
               />
             ) : null}
             {mediaDropActive ? (
-              <div className="pointer-events-none absolute inset-0 z-[10001] flex items-center justify-center bg-primary/10">
+              <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-primary/10">
                 <span className="rounded-md bg-background/90 px-3 py-1.5 text-xs font-medium text-foreground shadow-sm ring-1 ring-border">
                   Drop to add at playhead
                 </span>

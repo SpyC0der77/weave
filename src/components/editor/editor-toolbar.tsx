@@ -18,7 +18,6 @@ import {
 import type { ViewportResolution } from "./resolutions"
 
 type EditorToolbarProps = {
-  projectName: string
   resolution: ViewportResolution
   rendering?: boolean
   onOpenSettings: () => void
@@ -28,7 +27,6 @@ type EditorToolbarProps = {
 }
 
 export function EditorToolbar({
-  projectName,
   resolution,
   rendering = false,
   onOpenSettings,
@@ -43,9 +41,6 @@ export function EditorToolbar({
       <div className="flex min-w-0 items-center gap-2">
         <span className="text-sm font-semibold tracking-tight">Weave</span>
         <Separator orientation="vertical" className="mx-1 h-4" />
-        <span className="truncate text-xs text-muted-foreground">
-          {projectName}
-        </span>
         <span className="hidden font-mono text-[0.625rem] text-muted-foreground sm:inline">
           {resolution.width}×{resolution.height}
         </span>

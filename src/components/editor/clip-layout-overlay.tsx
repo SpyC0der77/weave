@@ -145,7 +145,7 @@ export function ClipLayoutOverlay({
   return (
     <div
       ref={stageRef}
-      className="pointer-events-none absolute inset-0 z-[10000] overflow-visible"
+      className="pointer-events-none absolute inset-0 z-10 overflow-visible"
     >
       <div
         className={

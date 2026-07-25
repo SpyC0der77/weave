@@ -965,7 +965,6 @@ export function Editor() {
     <TooltipProvider>
       <div className="flex h-svh flex-col overflow-hidden bg-background text-foreground">
         <EditorToolbar
-          projectName="Untitled Project"
           resolution={resolution}
           rendering={rendering}
           onOpenSettings={() => setSettingsOpen(true)}

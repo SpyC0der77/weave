@@ -961,7 +961,7 @@ export function Timeline({
           }}
         >
           <div
-            className="sticky top-0 z-20 flex border-b border-border bg-muted/40"
+            className="sticky top-0 z-40 flex border-b border-border bg-primary-foreground/90"
             style={{ height: RULER_HEIGHT }}
           >
             <div
@@ -979,15 +979,21 @@ export function Timeline({
               {ticks.map((t) => (
                 <div
                   key={t}
-                  className="pointer-events-none absolute top-0 flex h-full flex-col justify-end"
+                  className="pointer-events-none absolute top-0 flex h-full -translate-x-1/2 flex-col items-center justify-end"
                   style={{ left: t * pixelsPerSecond }}
                 >
-                  <span className="mb-0.5 -translate-x-1/2 font-mono text-[0.5625rem] text-muted-foreground">
+                  <span className="mb-0.5 font-mono text-[0.5625rem] text-muted-foreground">
                     {formatTimecode(t).slice(0, 5)}
                   </span>
                   <div className="h-1.5 w-px bg-border" />
                 </div>
               ))}
+              <div
+                className="pointer-events-none absolute inset-y-0 z-10 w-px -translate-x-1/2 bg-red-500"
+                style={{ left: currentTime * pixelsPerSecond }}
+              >
+                <div className="absolute top-0 left-1/2 size-0 -translate-x-1/2 border-x-[5px] border-t-[7px] border-x-transparent border-t-red-500" />
+              </div>
             </div>
           </div>
 
@@ -1015,7 +1021,7 @@ export function Timeline({
                 </div>
                 <div
                   className={cn(
-                    "relative bg-[repeating-linear-gradient(90deg,transparent,transparent_calc(var(--pps)*1px-1px),var(--border)_calc(var(--pps)*1px-1px),var(--border)_calc(var(--pps)*1px))]",
+                    "relative bg-[repeating-linear-gradient(90deg,var(--border)_0,var(--border)_1px,transparent_1px,transparent_calc(var(--pps)*1px))]",
                     isDropTarget &&
                       "bg-primary/5 ring-1 ring-inset ring-primary/30"
                   )}
@@ -1023,6 +1029,8 @@ export function Timeline({
                     {
                       width: timelineWidth,
                       "--pps": pixelsPerSecond,
+                      // Nudge the 1px grid lines so they center on each second mark.
+                      backgroundPosition: "-0.5px 0",
                     } as CSSProperties
                   }
                 >
@@ -1254,14 +1262,13 @@ export function Timeline({
           })}
 
           <div
-            className="pointer-events-none absolute top-0 z-30 w-px bg-red-500"
+            className="pointer-events-none absolute z-50 w-px -translate-x-1/2 bg-red-500"
             style={{
               left: LABEL_WIDTH + currentTime * pixelsPerSecond,
-              height: RULER_HEIGHT + tracks.length * TRACK_HEIGHT,
+              top: RULER_HEIGHT,
+              height: tracks.length * TRACK_HEIGHT,
             }}
-          >
-            <div className="absolute top-0 -left-[5px] size-0 border-x-[5px] border-t-[7px] border-x-transparent border-t-red-500" />
-          </div>
+          />
 
           {marqueeBox ? (
             <div

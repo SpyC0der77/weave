@@ -39,12 +39,12 @@ export function EditorSettingsDialog({
         <DialogHeader>
           <DialogTitle>Project settings</DialogTitle>
           <DialogDescription>
-            Configure the preview viewport resolution for this project.
+            Configure the video resolution for this project.
           </DialogDescription>
         </DialogHeader>
 
         <div className="flex flex-col gap-2 py-1">
-          <Label htmlFor="viewport-resolution">Viewport resolution</Label>
+          <Label htmlFor="viewport-resolution">Resolution</Label>
           <Select
             value={resolution.id}
             onValueChange={(value) => {
