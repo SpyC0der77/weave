@@ -1251,10 +1251,8 @@ export function Editor() {
               aspectsByPath={aspectsByPath}
               onSelectClips={selectClips}
               onSelectTransition={selectTransition}
-              onZoom={(delta) =>
-                setPixelsPerSecond((pps) =>
-                  Math.min(Math.max(pps + delta, 16), 120)
-                )
+              onZoomChange={(pps) =>
+                setPixelsPerSecond(Math.min(120, Math.max(16, pps)))
               }
               onDropMedia={handleDropMedia}
               onDropTransition={handleDropTransition}

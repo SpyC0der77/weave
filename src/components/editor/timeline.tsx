@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/context-menu"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
+import { Slider } from "@/components/ui/slider"
 import {
   Tooltip,
   TooltipContent,
@@ -61,7 +62,8 @@ type TimelineProps = {
   aspectsByPath?: Map<string, number>
   onSelectClips: (ids: string[]) => void
   onSelectTransition: (fromClipId: string | null) => void
-  onZoom: (delta: number) => void
+  /** Absolute zoom in pixels-per-second (clamped by the parent). */
+  onZoomChange: (pixelsPerSecond: number) => void
   onDropMedia: (payload: {
     mediaId: string
     trackId: string
@@ -105,6 +107,9 @@ type TimelineProps = {
 const TRACK_HEIGHT = 72
 const RULER_HEIGHT = 28
 const LABEL_WIDTH = 64
+const MIN_PIXELS_PER_SECOND = 16
+const MAX_PIXELS_PER_SECOND = 120
+const ZOOM_STEP = 8
 /** Clip bar inset from track (top-1 + bottom-1). */
 const CLIP_VERTICAL_INSET = 8
 const CLIP_HEIGHT = TRACK_HEIGHT - CLIP_VERTICAL_INSET
@@ -161,7 +166,7 @@ export function Timeline({
   aspectsByPath,
   onSelectClips,
   onSelectTransition,
-  onZoom,
+  onZoomChange,
   onDropMedia,
   onDropTransition,
   onRemoveTransition,
@@ -179,9 +184,11 @@ export function Timeline({
 }: TimelineProps) {
   const playback = usePlaybackClock()
   const trackAreaRef = useRef<HTMLDivElement>(null)
+  const scrollRootRef = useRef<HTMLDivElement>(null)
   const rulerPlayheadRef = useRef<HTMLDivElement>(null)
   const trackPlayheadRef = useRef<HTMLDivElement>(null)
   const pixelsPerSecondRef = useRef(pixelsPerSecond)
+  const onZoomChangeRef = useRef(onZoomChange)
   const [dropTargetTrackId, setDropTargetTrackId] = useState<string | null>(
     null
   )
@@ -219,6 +226,34 @@ export function Timeline({
     pixelsPerSecondRef.current = pixelsPerSecond
     syncPlayheadDom(playback.getTime(), pixelsPerSecond)
   }, [playback, pixelsPerSecond])
+
+  useEffect(() => {
+    onZoomChangeRef.current = onZoomChange
+  }, [onZoomChange])
+
+  // Ctrl/Cmd + wheel zooms the timeline (non-passive so we can prevent browser zoom).
+  useEffect(() => {
+    const node = scrollRootRef.current
+    if (!node) return
+
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return
+      event.preventDefault()
+      const current = pixelsPerSecondRef.current
+      // deltaY > 0 → zoom out; scale step with wheel intensity.
+      const steps = Math.max(1, Math.round(Math.abs(event.deltaY) / 40))
+      const delta =
+        (event.deltaY > 0 ? -ZOOM_STEP : ZOOM_STEP) * steps
+      const next = Math.min(
+        MAX_PIXELS_PER_SECOND,
+        Math.max(MIN_PIXELS_PER_SECOND, current + delta)
+      )
+      if (next !== current) onZoomChangeRef.current(next)
+    }
+
+    node.addEventListener("wheel", onWheel, { passive: false })
+    return () => node.removeEventListener("wheel", onWheel)
+  }, [])
 
   useEffect(() => {
     return playback.subscribe(() => {
@@ -958,7 +993,15 @@ export function Timeline({
                 variant="ghost"
                 size="icon-xs"
                 aria-label="Zoom out"
-                onClick={() => onZoom(-8)}
+                disabled={pixelsPerSecond <= MIN_PIXELS_PER_SECOND}
+                onClick={() =>
+                  onZoomChange(
+                    Math.max(
+                      MIN_PIXELS_PER_SECOND,
+                      pixelsPerSecond - ZOOM_STEP
+                    )
+                  )
+                }
               />
             }
           >
@@ -966,6 +1009,18 @@ export function Timeline({
           </TooltipTrigger>
           <TooltipContent>Zoom out</TooltipContent>
         </Tooltip>
+        <Slider
+          min={MIN_PIXELS_PER_SECOND}
+          max={MAX_PIXELS_PER_SECOND}
+          step={1}
+          value={[pixelsPerSecond]}
+          onValueChange={(value) => {
+            const next = Array.isArray(value) ? value[0] : value
+            if (typeof next === "number") onZoomChange(next)
+          }}
+          className="mx-1 w-24 shrink-0 data-horizontal:w-24"
+          aria-label="Timeline zoom"
+        />
         <Tooltip>
           <TooltipTrigger
             render={
@@ -973,7 +1028,15 @@ export function Timeline({
                 variant="ghost"
                 size="icon-xs"
                 aria-label="Zoom in"
-                onClick={() => onZoom(8)}
+                disabled={pixelsPerSecond >= MAX_PIXELS_PER_SECOND}
+                onClick={() =>
+                  onZoomChange(
+                    Math.min(
+                      MAX_PIXELS_PER_SECOND,
+                      pixelsPerSecond + ZOOM_STEP
+                    )
+                  )
+                }
               />
             }
           >
@@ -983,7 +1046,8 @@ export function Timeline({
         </Tooltip>
       </div>
 
-      <ScrollArea className="min-h-0 flex-1">
+      <div ref={scrollRootRef} className="min-h-0 flex-1 overflow-hidden">
+        <ScrollArea className="h-full">
         <div
           ref={trackAreaRef}
           className={cn(
@@ -1367,6 +1431,7 @@ export function Timeline({
           ) : null}
         </div>
       </ScrollArea>
+      </div>
     </div>
   )
 }
