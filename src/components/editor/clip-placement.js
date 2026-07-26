@@ -1,0 +1,443 @@
+ function _nullishCoalesce(lhs, rhsFn) { if (lhs != null) { return lhs; } else { return rhsFn(); } } function _optionalChain(ops) { let lastAccessLHS = undefined; let value = ops[0]; let i = 1; while (i < ops.length) { const op = ops[i]; const fn = ops[i + 1]; i += 2; if ((op === 'optionalAccess' || op === 'optionalCall') && value == null) { return undefined; } if (op === 'access' || op === 'optionalAccess') { lastAccessLHS = value; value = fn(value); } else if (op === 'call' || op === 'optionalCall') { value = fn((...args) => value.call(lastAccessLHS, ...args)); lastAccessLHS = undefined; } } return value; }
+import { allowedOverlapBetween, potentialCrossfadeOverlap } from "./transitions"
+import { FRAME_DURATION, TIMELINE_FPS, snapToFrame } from "./timeline-snap"
+
+export const MIN_CLIP_DURATION = FRAME_DURATION
+
+function rangesOverlap(
+  aStart,
+  aEnd,
+  bStart,
+  bEnd
+) {
+  return aStart < bEnd && bStart < aEnd
+}
+
+function overlapAmount(
+  aStart,
+  aEnd,
+  bStart,
+  bEnd
+) {
+  return Math.max(0, Math.min(aEnd, bEnd) - Math.max(aStart, bStart))
+}
+
+function toExcludeSet(
+  exclude
+) {
+  if (exclude == null) return new Set()
+  if (typeof exclude === "string") return new Set([exclude])
+  return new Set(exclude)
+}
+
+/**
+ * True when placing `clipId` at [start, start+duration) on `trackId` would
+ * overlap a non-excluded clip beyond an allowed transition overlap.
+ */
+export function clipPlacementCollides(
+  clips,
+  clipId,
+  trackId,
+  start,
+  duration,
+  excludeClipIds
+) {
+  const exclude = toExcludeSet(excludeClipIds)
+  exclude.add(clipId)
+  const moving = clips.find((c) => c.id === clipId)
+  const end = start + duration
+  for (const other of clips) {
+    if (other.trackId !== trackId || exclude.has(other.id)) continue
+    if (!rangesOverlap(start, end, other.start, other.start + other.duration)) {
+      continue
+    }
+    const overlap = overlapAmount(
+      start,
+      end,
+      other.start,
+      other.start + other.duration
+    )
+    // Use the destination track for allowed overlap (original trackIds may differ
+    // while a clip is being dragged onto another lane).
+    const allowed = moving
+      ? potentialCrossfadeOverlap(
+          { type: moving.type, trackId, duration },
+          {
+            type: other.type,
+            trackId,
+            duration: other.duration,
+          }
+        )
+      : allowedOverlapBetween(clips, clipId, other.id)
+    if (overlap > allowed + 1e-6) return true
+  }
+  return false
+}
+
+/**
+ * Rigid multi-clip placement: same time/track deltas for the group.
+ * Uniform time translation preserves relative overlaps, so movers are only
+ * tested against non-movers (and against each other when trackDelta ≠ 0).
+ */
+export function resolveRigidGroupPlacement(
+  clips,
+  moving
+
+
+
+
+
+,
+  desiredDeltaStart,
+  trackIdFor
+
+
+
+,
+  trackDelta,
+  anchorClipId
+) {
+  if (moving.length === 0) return []
+
+  const minOrigin = Math.min(...moving.map((m) => m.originStart))
+  // snapToFrame() floors at 0 — must not use it for signed deltas.
+  const snapDelta = (delta) =>
+    Math.round(delta * TIMELINE_FPS) / TIMELINE_FPS
+  const clampDelta = (delta) =>
+    snapDelta(Math.max(delta, -minOrigin))
+
+  const propose = (deltaStart, deltaTrack) => {
+    const delta = clampDelta(deltaStart)
+    return moving.map((m) => ({
+      clipId: m.clipId,
+      trackId: trackIdFor(m.mediaType, m.originTrackId, deltaTrack),
+      start: snapToFrame(m.originStart + delta),
+      duration: m.duration,
+      mediaType: m.mediaType,
+    }))
+  }
+
+  const fits = (
+    positions
+
+
+
+
+
+
+  ) => {
+    const exclude = positions.map((p) => p.clipId)
+    for (const p of positions) {
+      if (
+        clipPlacementCollides(
+          clips,
+          p.clipId,
+          p.trackId,
+          p.start,
+          p.duration,
+          exclude
+        )
+      ) {
+        return false
+      }
+    }
+    // Same-track collisions among movers only matter when lanes change;
+    // a pure time shift keeps relative overlaps unchanged.
+    if (trackDelta === 0) return true
+
+    for (let i = 0; i < positions.length; i++) {
+      for (let j = i + 1; j < positions.length; j++) {
+        const a = positions[i]
+        const b = positions[j]
+        if (a.trackId !== b.trackId) continue
+        if (
+          !rangesOverlap(
+            a.start,
+            a.start + a.duration,
+            b.start,
+            b.start + b.duration
+          )
+        ) {
+          continue
+        }
+        const overlap = overlapAmount(
+          a.start,
+          a.start + a.duration,
+          b.start,
+          b.start + b.duration
+        )
+        const allowed = potentialCrossfadeOverlap(
+          { type: a.mediaType, trackId: a.trackId, duration: a.duration },
+          { type: b.mediaType, trackId: b.trackId, duration: b.duration }
+        )
+        if (overlap > allowed + 1e-6) return false
+      }
+    }
+    return true
+  }
+
+  const search = (deltaTrack) => {
+    const desired = clampDelta(desiredDeltaStart)
+    const full = propose(desired, deltaTrack)
+    if (fits(full)) {
+      return full.map(({ clipId, trackId, start }) => ({
+        clipId,
+        trackId,
+        start,
+      }))
+    }
+
+    // Largest fraction of desired delta that still fits (works for ± deltas).
+    let best = propose(0, deltaTrack)
+    if (!fits(best)) {
+      best = propose(0, 0)
+    }
+    let lo = 0
+    let hi = 1
+    for (let i = 0; i < 20; i++) {
+      const mid = (lo + hi) / 2
+      const candidate = propose(desired * mid, deltaTrack)
+      if (fits(candidate)) {
+        best = candidate
+        lo = mid
+      } else {
+        hi = mid
+      }
+    }
+    return best.map(({ clipId, trackId, start }) => ({
+      clipId,
+      trackId,
+      start,
+    }))
+  }
+
+  const withTrack = search(trackDelta)
+  if (trackDelta === 0) return withTrack
+
+  const without = search(0)
+  const anchor =
+    _nullishCoalesce(moving.find((m) => m.clipId === anchorClipId), () => ( moving[0]))
+  const target = clampDelta(desiredDeltaStart) + anchor.originStart
+  const error = (
+    placements
+  ) => {
+    const start =
+      _nullishCoalesce(_optionalChain([placements, 'access', _ => _.find, 'call', _2 => _2((p) => p.clipId === anchor.clipId), 'optionalAccess', _3 => _3.start]), () => ( target))
+    return Math.abs(start - target)
+  }
+  return error(withTrack) <= error(without) ? withTrack : without
+}
+
+/**
+ * Find a start time on a track where a clip of `duration` does not overlap
+ * any other clip beyond an allowed crossfade overlap. Prefers the position
+ * closest to `desiredStart`.
+ */
+export function resolveNonOverlappingStart(
+  clips,
+  trackId,
+  duration,
+  desiredStart,
+  excludeClipId
+) {
+  const exclude = toExcludeSet(excludeClipId)
+  const others = clips
+    .filter((clip) => clip.trackId === trackId && !exclude.has(clip.id))
+    .map((clip) => ({
+      id: clip.id,
+      start: clip.start,
+      end: clip.start + clip.duration,
+    }))
+    .sort((a, b) => a.start - b.start)
+
+  const desired = snapToFrame(Math.max(0, desiredStart))
+
+  const fits = (start) => {
+    const end = start + duration
+    return !others.some((other) => {
+      if (!rangesOverlap(start, end, other.start, other.end)) return false
+      const overlap = overlapAmount(start, end, other.start, other.end)
+      // Use the first excluded id when checking allowed overlap (single-clip moves).
+      const probeId = exclude.values().next().value 
+      const allowed = probeId
+        ? allowedOverlapBetween(clips, probeId, other.id)
+        : 0
+      return overlap > allowed + 1e-6
+    })
+  }
+
+  if (fits(desired)) return desired
+
+  const candidates = new Set([0])
+  for (const other of others) {
+    candidates.add(snapToFrame(other.end))
+    candidates.add(snapToFrame(Math.max(0, other.start - duration)))
+    const probeId = exclude.values().next().value 
+    if (probeId) {
+      const allowed = allowedOverlapBetween(clips, probeId, other.id)
+      if (allowed > 0) {
+        candidates.add(snapToFrame(Math.max(0, other.end - allowed)))
+        candidates.add(snapToFrame(Math.max(0, other.start + allowed - duration)))
+      }
+    }
+  }
+
+  let best = null
+  let bestDistance = Number.POSITIVE_INFINITY
+
+  for (const candidate of candidates) {
+    const start = snapToFrame(Math.max(0, candidate))
+    if (!fits(start)) continue
+    const distance = Math.abs(start - desired)
+    if (distance < bestDistance) {
+      best = start
+      bestDistance = distance
+    }
+  }
+
+  if (best !== null) return best
+
+  const lastEnd = others.length > 0 ? Math.max(...others.map((o) => o.end)) : 0
+  return snapToFrame(lastEnd)
+}
+
+function neighborsOnTrack(clips, clip) {
+  const others = clips
+    .filter((c) => c.trackId === clip.trackId && c.id !== clip.id)
+    .sort((a, b) => a.start - b.start)
+
+  const prev = _nullishCoalesce([...others].reverse().find((c) => c.start < clip.start), () => ( null))
+  const next = _nullishCoalesce(others.find((c) => c.start >= clip.start), () => ( null))
+  return { prev, next }
+}
+
+/** Trim the left edge; timeline out-point stays fixed. */
+export function resolveLeftTrim(
+  clips,
+  clip,
+  desiredStart
+) {
+  const timelineOut = clip.start + clip.duration
+  const mediaOut = clip.mediaIn + clip.duration
+  const { prev } = neighborsOnTrack(clips, clip)
+
+  const allowed = prev ? allowedOverlapBetween(clips, clip.id, prev.id) : 0
+  const minStart = prev ? prev.start + prev.duration - allowed : 0
+  const maxStart = timelineOut - MIN_CLIP_DURATION
+
+  // Limited by available media to the left (mediaIn >= 0). Stills have no
+  // source timeline — they can shrink from either edge freely.
+  const earliestByMedia =
+    clip.type === "image"
+      ? Number.NEGATIVE_INFINITY
+      : timelineOut - mediaOut
+  const start = snapToFrame(
+    Math.min(maxStart, Math.max(minStart, earliestByMedia, desiredStart))
+  )
+  const duration = snapToFrame(timelineOut - start)
+  const mediaIn =
+    clip.type === "image" ? 0 : snapToFrame(mediaOut - duration)
+
+  return {
+    start,
+    duration: Math.max(MIN_CLIP_DURATION, duration),
+    mediaIn: Math.max(0, mediaIn),
+  }
+}
+
+/** Trim the right edge; timeline in-point and mediaIn stay fixed. */
+export function resolveRightTrim(
+  clips,
+  clip,
+  desiredEnd
+) {
+  const { next } = neighborsOnTrack(clips, clip)
+  const allowed = next ? allowedOverlapBetween(clips, clip.id, next.id) : 0
+  const maxByNeighbor = next
+    ? next.start + allowed
+    : Number.POSITIVE_INFINITY
+  // Images are stills — stretch freely past the default placement duration.
+  const maxByMedia =
+    clip.type === "image"
+      ? Number.POSITIVE_INFINITY
+      : clip.start + (clip.sourceDuration - clip.mediaIn)
+  const minEnd = clip.start + MIN_CLIP_DURATION
+
+  const end = snapToFrame(
+    Math.min(maxByNeighbor, maxByMedia, Math.max(minEnd, desiredEnd))
+  )
+
+  return {
+    duration: Math.max(MIN_CLIP_DURATION, snapToFrame(end - clip.start)),
+  }
+}
+
+function clampFade(
+  fade,
+  maxDuration
+) {
+  if (!fade || fade <= 0) return undefined
+  const next = snapToFrame(Math.min(fade, maxDuration))
+  return next >= MIN_CLIP_DURATION ? next : undefined
+}
+
+/** True when the playhead sits far enough inside the clip for a two-sided split. */
+export function canSplitClipAtTime(
+  clip,
+  time
+) {
+  if (!clip) return false
+  const splitAt = snapToFrame(time)
+  const leftDur = snapToFrame(splitAt - clip.start)
+  const rightDur = snapToFrame(clip.start + clip.duration - splitAt)
+  return leftDur >= MIN_CLIP_DURATION && rightDur >= MIN_CLIP_DURATION
+}
+
+/**
+ * Split `clipId` at `time` (playhead). Left keeps the original id; right is new.
+ * Fade-in stays on the left, fade-out / transitionOut move to the right.
+ */
+export function splitClipAtTime(
+  clips,
+  clipId,
+  time
+) {
+  const clip = clips.find((c) => c.id === clipId)
+  if (!clip) return { clips, error: "No clip selected" }
+
+  const splitAt = snapToFrame(time)
+  const leftDur = snapToFrame(splitAt - clip.start)
+  const rightDur = snapToFrame(clip.start + clip.duration - splitAt)
+
+  if (leftDur < MIN_CLIP_DURATION || rightDur < MIN_CLIP_DURATION) {
+    return {
+      clips,
+      error: "Move the playhead inside the selected clip to split",
+    }
+  }
+
+  const left = {
+    ...clip,
+    duration: leftDur,
+    fadeIn: clampFade(clip.fadeIn, leftDur),
+    audioFadeIn: clampFade(clip.audioFadeIn, leftDur),
+    fadeOut: undefined,
+    audioFadeOut: undefined,
+    transitionOut: undefined,
+  }
+
+  const right = {
+    ...clip,
+    id: `clip-${crypto.randomUUID()}`,
+    start: splitAt,
+    duration: rightDur,
+    mediaIn: snapToFrame(clip.mediaIn + leftDur),
+    fadeIn: undefined,
+    audioFadeIn: undefined,
+    fadeOut: clampFade(clip.fadeOut, rightDur),
+    audioFadeOut: clampFade(clip.audioFadeOut, rightDur),
+  }
+
+  const next = clips.flatMap((c) => (c.id === clipId ? [left, right] : [c]))
+  return { clips: next }
+}
