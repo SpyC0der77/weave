@@ -53,7 +53,8 @@ import {
   createDefaultTracks,
   defaultTrackIdFor,
   removeTrack,
-  remapClipTrackIds,
+  renameTrack,
+  reorderTrack,
   tracksFromCompositionLayers,
 } from "./mock-data"
 import { maskFromType, type MaskType } from "./masks"
@@ -416,15 +417,13 @@ export function Editor() {
           .map((clip) => clip.id)
       )
 
-      const { tracks: nextTracks, idMap } = removeTrack(tracks, trackId)
-      setTracks(nextTracks)
+      setTracks(removeTrack(tracks, trackId))
       setClips((prev) => {
         let next = prev
         for (const id of removedClipIds) {
           next = clearTransitionsInvolving(next, id)
         }
-        next = next.filter((clip) => clip.trackId !== trackId)
-        return remapClipTrackIds(next, idMap)
+        return next.filter((clip) => clip.trackId !== trackId)
       })
       if (removedClipIds.size > 0) {
         setSelectedClipIds((current) =>
@@ -436,6 +435,20 @@ export function Editor() {
       )
     },
     [clips, tracks]
+  )
+
+  const handleReorderTrack = useCallback(
+    (trackId: string, toIndexWithinType: number) => {
+      setTracks((prev) => reorderTrack(prev, trackId, toIndexWithinType))
+    },
+    []
+  )
+
+  const handleRenameTrack = useCallback(
+    (trackId: string, name: string) => {
+      setTracks((prev) => renameTrack(prev, trackId, name))
+    },
+    []
   )
 
   const constrainPlacement = useCallback(
@@ -1275,6 +1288,8 @@ export function Editor() {
               onAddVideoTrack={handleAddVideoTrack}
               onAddAudioTrack={handleAddAudioTrack}
               onDeleteTrack={handleDeleteTrack}
+              onReorderTrack={handleReorderTrack}
+              onRenameTrack={handleRenameTrack}
               canAddVideoTrack={canAddVideoTrack(tracks)}
               canAddAudioTrack={canAddAudioTrack(tracks)}
               canDeleteTrack={(trackId) => canRemoveTrack(tracks, trackId)}

@@ -48,8 +48,7 @@ export type ImportCompositionResult = {
 
 /**
  * Serialize editor timeline state into the shared composition JSON document.
- * Layer order matches the timeline list: earlier tracks render above later ones
- * (V1 above V2).
+ * Layer order matches the timeline list: earlier tracks render above later ones.
  */
 export function buildCompositionDocument({
   clips,

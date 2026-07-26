@@ -8,7 +8,7 @@ import {
   type DragEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react"
-import { Film, Image, Music2, Scissors, Trash2, ZoomIn, ZoomOut } from "lucide-react"
+import { Film, Image, Music2, Pencil, Scissors, Trash2, ZoomIn, ZoomOut } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -95,6 +95,9 @@ type TimelineProps = {
   onAddVideoTrack?: () => void
   onAddAudioTrack?: () => void
   onDeleteTrack?: (trackId: string) => void
+  /** Reorder a track within its kind; index is 0-based among video or audio. */
+  onReorderTrack?: (trackId: string, toIndexWithinType: number) => void
+  onRenameTrack?: (trackId: string, name: string) => void
   canAddVideoTrack?: boolean
   canAddAudioTrack?: boolean
   canDeleteTrack?: (trackId: string) => boolean
@@ -106,7 +109,7 @@ type TimelineProps = {
 
 const TRACK_HEIGHT = 72
 const RULER_HEIGHT = 28
-const LABEL_WIDTH = 64
+const LABEL_WIDTH = 108
 const MIN_PIXELS_PER_SECOND = 16
 const MAX_PIXELS_PER_SECOND = 120
 const ZOOM_STEP = 8
@@ -118,6 +121,23 @@ const CLIP_TITLE_HEIGHT = 16
 const CLIP_FILMSTRIP_HEIGHT = CLIP_HEIGHT - CLIP_TITLE_HEIGHT
 /** Pointer travel before empty-space drag becomes a marquee. */
 const MARQUEE_THRESHOLD_PX = 4
+/** Pointer travel before a track-label press becomes a reorder drag. */
+const TRACK_REORDER_THRESHOLD_PX = 4
+
+const TRACK_TYPE_STYLE = {
+  video: {
+    bar: "bg-sky-500",
+    icon: "text-sky-600 dark:text-sky-400",
+    surface: "bg-sky-500/8",
+    mute: "text-sky-700/70 dark:text-sky-300/70",
+  },
+  audio: {
+    bar: "bg-violet-500",
+    icon: "text-violet-600 dark:text-violet-400",
+    surface: "bg-violet-500/8",
+    mute: "text-violet-700/70 dark:text-violet-300/70",
+  },
+} as const
 
 type MoveDrag = {
   kind: "move"
@@ -136,6 +156,17 @@ type TrimDrag = {
 }
 
 type DragState = MoveDrag | TrimDrag
+
+type TrackReorderState = {
+  trackId: string
+  type: TimelineTrack["type"]
+  fromIndex: number
+  toIndex: number
+  /** Snapshot used for hit-testing while the row order is previewed. */
+  originTracks: TimelineTrack[]
+  originClientY: number
+  active: boolean
+}
 
 type ClipPreview = {
   clipId: string
@@ -177,6 +208,8 @@ export function Timeline({
   onAddVideoTrack,
   onAddAudioTrack,
   onDeleteTrack,
+  onReorderTrack,
+  onRenameTrack,
   canAddVideoTrack = true,
   canAddAudioTrack = true,
   canDeleteTrack,
@@ -201,6 +234,14 @@ export function Timeline({
   /** Playhead scrubbing — only while dragging on the time ruler. */
   const [scrubbing, setScrubbing] = useState(false)
   const [marquee, setMarquee] = useState<MarqueeState | null>(null)
+  const [trackReorder, setTrackReorder] = useState<TrackReorderState | null>(
+    null
+  )
+  const [renamingTrackId, setRenamingTrackId] = useState<string | null>(null)
+  const [renameDraft, setRenameDraft] = useState("")
+  const renameInputRef = useRef<HTMLInputElement>(null)
+  const renameDraftRef = useRef(renameDraft)
+  const renameCancelledRef = useRef(false)
 
   const dragRef = useRef(drag)
   const previewsRef = useRef(previews)
@@ -209,9 +250,11 @@ export function Timeline({
   const onMoveClipsRef = useRef(onMoveClips)
   const onTrimClipRef = useRef(onTrimClip)
   const onSelectClipsRef = useRef(onSelectClips)
+  const onReorderTrackRef = useRef(onReorderTrack)
   const durationRef = useRef(duration)
   const selectedClipIdsRef = useRef(selectedClipIds)
   const marqueeRef = useRef(marquee)
+  const trackReorderRef = useRef(trackReorder)
 
   const syncPlayheadDom = (time: number, pps: number) => {
     if (rulerPlayheadRef.current) {
@@ -230,6 +273,14 @@ export function Timeline({
   useEffect(() => {
     onZoomChangeRef.current = onZoomChange
   }, [onZoomChange])
+
+  useEffect(() => {
+    if (!renamingTrackId) return
+    const input = renameInputRef.current
+    if (!input) return
+    input.focus()
+    input.select()
+  }, [renamingTrackId])
 
   // Ctrl/Cmd + wheel zooms the timeline (non-passive so we can prevent browser zoom).
   useEffect(() => {
@@ -269,20 +320,24 @@ export function Timeline({
     onMoveClipsRef.current = onMoveClips
     onTrimClipRef.current = onTrimClip
     onSelectClipsRef.current = onSelectClips
+    onReorderTrackRef.current = onReorderTrack
     durationRef.current = duration
     selectedClipIdsRef.current = selectedClipIds
     marqueeRef.current = marquee
+    trackReorderRef.current = trackReorder
   }, [
     clips,
     drag,
     duration,
     marquee,
     onMoveClips,
+    onReorderTrack,
     onSelectClips,
     onTrimClip,
     previews,
     resolveTrackId,
     selectedClipIds,
+    trackReorder,
   ])
 
   const selectedClipIdSet = useMemo(
@@ -320,6 +375,20 @@ export function Timeline({
     })
   }, [clips, previews])
 
+  const trackInsertLineTop = useMemo(() => {
+    if (!trackReorder?.active) return null
+    if (trackReorder.toIndex === trackReorder.fromIndex) return null
+    const { originTracks, type, fromIndex, toIndex } = trackReorder
+    const typeAbsIndices = originTracks
+      .map((t, i) => (t.type === type ? i : -1))
+      .filter((i) => i >= 0)
+    const abs = typeAbsIndices[toIndex]
+    if (abs === undefined) return null
+    // Line sits at the leading edge of the destination slot.
+    const edge = toIndex > fromIndex ? abs + 1 : abs
+    return RULER_HEIGHT + edge * TRACK_HEIGHT
+  }, [trackReorder])
+
   function timeFromClientX(clientX: number): number {
     const el = trackAreaRef.current
     if (!el) return 0
@@ -339,6 +408,88 @@ export function Timeline({
       Math.max(0, Math.floor(y / TRACK_HEIGHT))
     )
     return tracks[index]?.id ?? null
+  }
+
+  function indexWithinTypeFromClientY(
+    clientY: number,
+    type: TimelineTrack["type"],
+    originTracks: TimelineTrack[]
+  ): number {
+    const el = trackAreaRef.current
+    const lane = originTracks.filter((t) => t.type === type)
+    if (lane.length === 0) return 0
+    if (!el) return lane.length - 1
+
+    const rect = el.getBoundingClientRect()
+    const y = clientY - rect.top + el.scrollTop - RULER_HEIGHT
+    const typeAbsIndices = originTracks
+      .map((t, i) => (t.type === type ? i : -1))
+      .filter((i) => i >= 0)
+
+    let target = lane.length - 1
+    for (let i = 0; i < typeAbsIndices.length; i++) {
+      const abs = typeAbsIndices[i]!
+      const mid = abs * TRACK_HEIGHT + TRACK_HEIGHT / 2
+      if (y < mid) {
+        target = i
+        break
+      }
+    }
+    return target
+  }
+
+  function beginTrackReorder(
+    event: ReactPointerEvent<HTMLElement>,
+    track: TimelineTrack
+  ) {
+    if (event.button !== 0) return
+    if (!onReorderTrack) return
+    if (renamingTrackId) return
+    if (drag || marquee || scrubbing || trackReorder) return
+    const lane = tracks.filter((t) => t.type === track.type)
+    if (lane.length < 2) return
+    const fromIndex = lane.findIndex((t) => t.id === track.id)
+    if (fromIndex < 0) return
+
+    event.stopPropagation()
+    event.preventDefault()
+    const next: TrackReorderState = {
+      trackId: track.id,
+      type: track.type,
+      fromIndex,
+      toIndex: fromIndex,
+      originTracks: tracks,
+      originClientY: event.clientY,
+      active: false,
+    }
+    trackReorderRef.current = next
+    setTrackReorder(next)
+  }
+
+  function beginRenameTrack(track: TimelineTrack) {
+    if (!onRenameTrack) return
+    trackReorderRef.current = null
+    setTrackReorder(null)
+    renameCancelledRef.current = false
+    setRenamingTrackId(track.id)
+    setRenameDraft(track.name)
+    renameDraftRef.current = track.name
+  }
+
+  function commitRenameTrack() {
+    if (renameCancelledRef.current) return
+    const trackId = renamingTrackId
+    if (!trackId) return
+    const draft = renameDraftRef.current
+    setRenamingTrackId(null)
+    setRenameDraft("")
+    onRenameTrack?.(trackId, draft)
+  }
+
+  function cancelRenameTrack() {
+    renameCancelledRef.current = true
+    setRenamingTrackId(null)
+    setRenameDraft("")
   }
 
   function handleSeekFromPointer(clientX: number) {
@@ -410,7 +561,7 @@ export function Timeline({
   }
 
   function beginMarquee(event: ReactPointerEvent<HTMLElement>) {
-    if (drag || scrubbing) return
+    if (drag || scrubbing || trackReorder) return
     if ((event.target as HTMLElement).closest("[data-clip]")) return
     if ((event.target as HTMLElement).closest("[data-transition]")) return
     // Ignore clicks on track labels / sticky chrome.
@@ -425,6 +576,56 @@ export function Timeline({
       active: false,
     })
   }
+
+  // Drag track labels to reorder layers within video / audio.
+  const isTrackReorderSession = trackReorder !== null
+  useEffect(() => {
+    if (!isTrackReorderSession) return
+
+    const onMove = (event: PointerEvent) => {
+      const current = trackReorderRef.current
+      if (!current) return
+      const dy = event.clientY - current.originClientY
+      const active =
+        current.active || Math.abs(dy) >= TRACK_REORDER_THRESHOLD_PX
+      const toIndex = indexWithinTypeFromClientY(
+        event.clientY,
+        current.type,
+        current.originTracks
+      )
+      if (
+        active === current.active &&
+        toIndex === current.toIndex
+      ) {
+        return
+      }
+      const next: TrackReorderState = {
+        ...current,
+        active,
+        toIndex,
+      }
+      trackReorderRef.current = next
+      setTrackReorder(next)
+    }
+
+    const onUp = () => {
+      const current = trackReorderRef.current
+      setTrackReorder(null)
+      trackReorderRef.current = null
+      if (!current?.active) return
+      if (current.toIndex === current.fromIndex) return
+      onReorderTrackRef.current?.(current.trackId, current.toIndex)
+    }
+
+    window.addEventListener("pointermove", onMove)
+    window.addEventListener("pointerup", onUp)
+    window.addEventListener("pointercancel", onUp)
+    return () => {
+      window.removeEventListener("pointermove", onMove)
+      window.removeEventListener("pointerup", onUp)
+      window.removeEventListener("pointercancel", onUp)
+    }
+  }, [isTrackReorderSession])
 
   // Scrub the playhead while dragging on the timestamp ruler only.
   useEffect(() => {
@@ -1053,7 +1254,7 @@ export function Timeline({
           className={cn(
             "relative select-none",
             (drag || marquee?.active) && "cursor-crosshair",
-            drag && "cursor-grabbing"
+            (drag || trackReorder?.active) && "cursor-grabbing"
           )}
           style={{ minWidth: LABEL_WIDTH + timelineWidth }}
           onPointerDown={beginMarquee}
@@ -1063,7 +1264,7 @@ export function Timeline({
           }}
         >
           <div
-            className="sticky top-0 z-40 flex border-b border-border bg-primary-foreground/90"
+            className="sticky top-0 z-40 flex border-b border-border bg-primary-foreground"
             style={{ height: RULER_HEIGHT }}
           >
             <div
@@ -1129,10 +1330,21 @@ export function Timeline({
               (c) => c.trackId === track.id
             )
             const isDropTarget = dropTargetTrackId === track.id
+            const isReordering =
+              trackReorder?.active && trackReorder.trackId === track.id
+            const canReorder =
+              Boolean(onReorderTrack) &&
+              tracks.filter((t) => t.type === track.type).length > 1
+            const typeStyle = TRACK_TYPE_STYLE[track.type]
+            const TypeIcon = track.type === "audio" ? Music2 : Film
+            const isRenaming = renamingTrackId === track.id
             return (
               <div
                 key={track.id}
-                className="flex border-b border-border/60"
+                className={cn(
+                  "flex border-b border-border/60",
+                  isReordering && "opacity-50"
+                )}
                 style={{ height: TRACK_HEIGHT }}
                 onDragOver={(e) => handleTrackDragOver(e, track.id)}
                 onDrop={(e) => handleTrackDrop(e, track.id)}
@@ -1142,17 +1354,89 @@ export function Timeline({
                     render={
                       <div
                         data-track-label
-                        className="sticky left-0 z-10 flex shrink-0 items-center justify-center border-r border-border bg-muted/30"
+                        className={cn(
+                          "sticky left-0 z-10 flex shrink-0 border-r border-border",
+                          typeStyle.surface,
+                          isRenaming
+                            ? "cursor-text"
+                            : canReorder
+                              ? isReordering
+                                ? "cursor-grabbing"
+                                : "cursor-grab"
+                              : "cursor-default"
+                        )}
                         style={{ width: LABEL_WIDTH }}
-                        onPointerDown={(event) => event.stopPropagation()}
+                        title={`${track.type === "audio" ? "Audio" : "Video"} · ${track.name}`}
+                        onPointerDown={(event) => {
+                          event.stopPropagation()
+                          if (isRenaming) return
+                          beginTrackReorder(event, track)
+                        }}
+                        onDoubleClick={(event) => {
+                          event.stopPropagation()
+                          event.preventDefault()
+                          beginRenameTrack(track)
+                        }}
                       />
                     }
                   >
-                    <span className="font-mono text-[0.625rem] font-medium text-muted-foreground">
-                      {track.name}
-                    </span>
+                    <div
+                      className={cn("w-1 shrink-0 self-stretch", typeStyle.bar)}
+                      aria-hidden
+                    />
+                    <div className="flex min-w-0 flex-1 flex-col items-start gap-1 px-2 pt-1.5 pb-2">
+                      <div className="flex items-center gap-1">
+                        <TypeIcon
+                          className={cn("size-3 shrink-0", typeStyle.icon)}
+                          aria-hidden
+                        />
+                        <span
+                          className={cn(
+                            "text-[0.625rem] font-medium uppercase tracking-wide",
+                            typeStyle.mute
+                          )}
+                        >
+                          {track.type === "audio" ? "Audio" : "Video"}
+                        </span>
+                      </div>
+                      {isRenaming ? (
+                        <input
+                          ref={renameInputRef}
+                          value={renameDraft}
+                          aria-label="Track name"
+                          className="h-5 w-full min-w-0 rounded-sm border border-border bg-background px-1 text-left text-xs text-foreground outline-none ring-1 ring-ring"
+                          onChange={(event) => {
+                            setRenameDraft(event.target.value)
+                            renameDraftRef.current = event.target.value
+                          }}
+                          onBlur={commitRenameTrack}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                              event.preventDefault()
+                              commitRenameTrack()
+                            } else if (event.key === "Escape") {
+                              event.preventDefault()
+                              cancelRenameTrack()
+                            }
+                          }}
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onClick={(event) => event.stopPropagation()}
+                        />
+                      ) : (
+                        <span className="w-full truncate text-left text-xs font-medium text-foreground">
+                          {track.name}
+                        </span>
+                      )}
+                    </div>
                   </ContextMenuTrigger>
                   <ContextMenuContent>
+                    <ContextMenuItem
+                      disabled={!onRenameTrack}
+                      onClick={() => beginRenameTrack(track)}
+                    >
+                      <Pencil />
+                      Rename
+                    </ContextMenuItem>
                     <ContextMenuItem
                       variant="destructive"
                       disabled={
@@ -1407,6 +1691,13 @@ export function Timeline({
               </div>
             )
           })}
+
+          {trackInsertLineTop !== null ? (
+            <div
+              className="pointer-events-none absolute right-0 left-0 z-40 h-0.5 -translate-y-1/2 bg-sky-400 shadow-[0_0_0_1px_rgba(0,0,0,0.35)]"
+              style={{ top: trackInsertLineTop }}
+            />
+          ) : null}
 
           <div
             ref={trackPlayheadRef}
