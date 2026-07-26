@@ -113,3 +113,7 @@ Licensed under Creative Commons: By Attribution 4.0 License
 http://creativecommons.org/licenses/by/4.0/
 ```
 
+## License
+This project's source code is [MIT licensed](./LICENSE). 
+
+**⚠️ Please note** that by default (for demonstration purposes), this application dynamically loads `ffmpeg.wasm` from a CDN, which ships a **GNU General Public License (GPL)**-licensed build of FFmpeg. This (probably) means the running app should be treated as GPL. If you want to distribute the Weave application while retaining the permissive MIT license (or a GPL-incompatible license) for the resulting work, you will (probably) want to remove the usage of ffmpeg.wasm from `lib/render-api.ts` and handle the FFmpeg encoding another way (e.g. a server). Not legal advice.
