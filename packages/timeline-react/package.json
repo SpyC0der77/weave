@@ -1,0 +1,36 @@
+{
+  "name": "@media-timeline/timeline-react",
+  "version": "0.1.0",
+  "type": "module",
+  "sideEffects": false,
+  "files": ["dist"],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts --clean --external react --external react-dom --external @media-timeline/timeline-core",
+    "dev": "tsup src/index.ts --format esm --dts --watch --external react --external react-dom --external @media-timeline/timeline-core"
+  },
+  "peerDependencies": {
+    "@media-timeline/timeline-core": "0.1.0",
+    "react": "^18.0.0 || ^19.0.0",
+    "react-dom": "^18.0.0 || ^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.7",
+    "@types/react-dom": "19.2.3",
+    "@media-timeline/timeline-core": "workspace:*",
+    "react": "19.2.7",
+    "react-dom": "19.2.7",
+    "tsup": "8.5.0",
+    "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "@media-timeline/timeline-core": "workspace:*"
+  }
+}
